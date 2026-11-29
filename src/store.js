@@ -7,7 +7,7 @@ const KEY_INVOICES = 'bolbill.invoices.v1';
 const KEY_SEQ = 'bolbill.seq.v1';
 
 export const DEFAULT_SETTINGS = {
-  shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', lang: 'hi-IN', speak: true,
+  shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', uiLang: '', speak: true,
 };
 
 function read(key, fallback) {

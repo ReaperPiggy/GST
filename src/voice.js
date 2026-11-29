@@ -1,17 +1,8 @@
-// voice.js — tap-to-speak with the Web Speech API + Hinglish read-back with speechSynthesis.
+// voice.js — tap-to-speak (Web Speech API) and the female voice assistant (speechSynthesis).
 
 const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
 export const canListen = !!SR;
 export const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
-
-export const ERRORS = {
-  'no-speech': 'Kuch sunai nahi diya. Dobara boliye.',
-  'audio-capture': 'Mic nahi mila. Mic connect karke dobara try karein.',
-  'not-allowed': 'Mic ki permission dijiye (browser ke address bar mein 🔒 dabaiye).',
-  'service-not-allowed': 'Is browser mein voice band hai. Chrome ya Edge use karein.',
-  network: 'Voice ke liye internet chahiye. Connection check karein.',
-  'language-not-supported': 'Yeh language browser support nahi karta. Settings mein English (India) chunein.',
-};
 
 /** One tap = one utterance. Shows interim text live, returns the final text (+ alternatives). */
 export class Listener {
@@ -55,13 +46,12 @@ export class Listener {
       this.rec = null;
       const text = finals.join(' ').trim() || interim.trim();
       if (!text && error && error !== 'aborted') { onError?.(error); return; }
-      // full-utterance alternatives when the recogniser returned a single segment
       const alts = alternatives.length === 1 ? alternatives[0].map((a) => a.trim()).filter(Boolean) : [text];
       onDone?.(text, alts);
     };
     try {
       rec.start();
-    } catch (err) {
+    } catch {
       this.rec = null;
       onError?.('not-allowed');
     }
@@ -84,35 +74,102 @@ export class Listener {
 }
 
 // ---------------------------------------------------------------------------
+// The assistant always speaks with a FEMALE voice in the app language.
+// Browsers don't expose a voice's gender, so we rank by known voice names:
+// Edge "Swara/Neerja/Pallavi… (Natural)", Chrome "Google हिन्दी", Apple "Lekha/Veena"…
 let voices = [];
+const voiceListeners = new Set();
 function loadVoices() {
   voices = canSpeak ? window.speechSynthesis.getVoices() : [];
+  voiceListeners.forEach((fn) => fn(voices));
 }
 if (canSpeak) {
   loadVoices();
   window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
 }
-const byLang = (prefix) => voices.find((v) => v.lang.replace('_', '-').toLowerCase().startsWith(prefix));
+
+const FEMALE = /female|swara|kalpana|lekha|veena|neerja|heera|tanishaa|aarohi|dhwani|pallavi|shruti|sapna|sobhana|subhasini|vaani|vani|yashica|ananya|aditi|raveena|kajal|piya|geeta|soumya|sangeeta|zira|samantha|karen|moira|tessa|fiona|victoria|susan|hazel|catherine|serena|google हिन्दी|google us english|sneha|isha|priya/i;
+const MALE = /\bmale\b|hemant|madhur|prabhat|ravi\b|rishi|bashkar|manohar|niranjan|valluvar|mohan|gagan|midhun|sukant|ojas|salman|priyom|david|mark|george|daniel|alex\b|fred|arthur|aaron|guy|james|ryan|thomas/i;
+const NATURAL = /natural|neural|online|premium|enhanced|siri|wavenet|google/i;
+const ROBOTIC = /hemant|kalpana|heera|ravi\b|espeak|zira|david|mark|desktop/i;
+const langOf = (v) => String(v.lang || '').replace('_', '-').toLowerCase();
+
+/** Higher = better: right language, female, natural (neural/online) over old robotic voices. */
+export function scoreVoice(v, lang) {
+  const l = langOf(v);
+  if (l.split('-')[0] !== lang) return -1000;
+  let s = 100;
+  if (l.endsWith('-in')) s += 10;
+  if (FEMALE.test(v.name)) s += 50;
+  if (MALE.test(v.name)) s -= 80;
+  if (NATURAL.test(v.name)) s += 30;
+  if (ROBOTIC.test(v.name)) s -= 30;
+  if (v.localService === false) s += 10;
+  return s;
+}
+
+/** Best female voice for a language code ('hi', 'ta', 'en', …), or null if the device has none. */
+export function pickVoice(list, lang) {
+  let best = null;
+  let bestScore = -1;
+  for (const v of list) {
+    const s = scoreVoice(v, lang);
+    if (s > bestScore) { best = v; bestScore = s; }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+export const hasVoiceFor = (lang) => !!pickVoice(voices, lang);
+
+let speakToken = 0;
 
 /**
- * Speak a short Hinglish line. With a Hindi voice we speak the Devanagari
- * version (sounds natural); otherwise the Roman version with an Indian English voice.
+ * Speak a line { text, en } in `lang`. If the device has no voice for that
+ * language, the English copy is spoken with a female English voice instead.
+ * One utterance per sentence gives natural pauses.
  */
-export function speak(roman, hindi, { onEnd } = {}) {
+export function speak(line, { lang = 'en', onStart, onEnd } = {}) {
   if (!canSpeak) { onEnd?.(); return; }
-  if (!voices.length) loadVoices();
-  window.speechSynthesis.cancel();
-  const hi = byLang('hi');
-  const en = byLang('en-in');
-  const u = new SpeechSynthesisUtterance(hi && hindi ? hindi : roman);
-  u.voice = hi || en || null;
-  u.lang = hi ? 'hi-IN' : 'en-IN';
-  u.rate = 1;
-  u.onend = () => onEnd?.();
-  u.onerror = () => onEnd?.();
-  window.speechSynthesis.speak(u);
+  const token = ++speakToken;
+  const run = () => {
+    if (token !== speakToken) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    let v = pickVoice(voices, lang);
+    let text = line.text;
+    if (!v && lang !== 'en') { v = pickVoice(voices, 'en'); text = line.en || line.text; }
+    const parts = (text.match(/[^.?!।॥]+[.?!।॥]*/g) || [text]).map((p) => p.trim()).filter(Boolean);
+    const natural = !!v && NATURAL.test(v.name) && !ROBOTIC.test(v.name);
+    let started = false;
+    parts.forEach((part, i) => {
+      const u = new SpeechSynthesisUtterance(part);
+      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = `${lang}-IN`;
+      u.rate = natural ? 1.02 : 0.95;
+      u.pitch = natural ? 1.05 : 1.15; // a touch higher keeps fallback voices sounding female
+      u.onstart = () => {
+        if (!started && token === speakToken) { started = true; onStart?.(); }
+      };
+      if (i === parts.length - 1) {
+        u.onend = () => token === speakToken && onEnd?.();
+        u.onerror = () => token === speakToken && onEnd?.();
+      }
+      synth.speak(u);
+    });
+  };
+  // Chrome loads its voice list asynchronously — wait briefly so the first line uses the right voice.
+  if (voices.length) run();
+  else {
+    loadVoices();
+    if (voices.length) run();
+    else {
+      const once = () => { voiceListeners.delete(once); run(); };
+      voiceListeners.add(once);
+      setTimeout(() => { if (voiceListeners.delete(once)) run(); }, 700);
+    }
+  }
 }
 
 export function stopSpeaking() {
+  speakToken++;
   if (canSpeak) window.speechSynthesis.cancel();
 }

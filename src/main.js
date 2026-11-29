@@ -1,23 +1,26 @@
 // main.js — BolBill app: views, voice flow, follow-up questions, edits, PDF/UPI/WhatsApp.
 //
-// Flow: Tap to Speak → live transcript → parse → confirm card (tap or voice edits,
-// amber follow-ups for missing fields) → Confirm → GST PDF + UPI QR + WhatsApp.
+// Flow: pick language → Tap to Speak → live transcript → parse → confirm card
+// (tap or voice edits, amber follow-ups for missing fields) → Confirm → GST PDF
+// + UPI QR + WhatsApp. A female assistant speaks in the chosen language.
 
 import { parseOrder, interpretCommand, isStatsQuestion, scoreOrder, hsnFor } from './parser.js';
 import { computeTotals, inr, num, isValidUpi } from './gst.js';
 import {
   loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay,
 } from './store.js';
-import { summarize, dailySeries, answerQuestion } from './stats.js';
+import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
 import { buildInvoicePdf, shareText, paymentLink, shopName } from './invoice.js';
 import { qrSvg } from './qr.js';
-import { Listener, canListen, speak, stopSpeaking, ERRORS } from './voice.js';
+import { Listener, canListen, speak, stopSpeaking as stopVoice, hasVoiceFor } from './voice.js';
+import { t, line, setLang, getLang, LANGS, recognitionTag } from './i18n.js';
 import { STATE_NAMES, STATE_CODE, UNIT_LABELS, GST_SLABS } from './lexicon.js';
 import { icon } from './icons.js';
 
 const app = document.getElementById('app');
 const listener = new Listener();
 let settings = loadSettings();
+setLang(settings.uiLang || 'en');
 
 const state = {
   tab: 'bills', // bills | stats
@@ -25,11 +28,11 @@ const state = {
   range: 'week', // stats range: today | week
   draft: null, // bill being confirmed
   awaiting: null, // { field, index } the follow-up question we asked
-  say: null, // last spoken line { roman, hindi }
+  say: null, // last spoken line { text, en }
   invoice: null, // saved invoice shown on the done screen
   fromList: false,
   listen: null, // { mode, final, interim, error }
-  sheet: null, // { type: 'field' | 'settings' | 'type', … }
+  sheet: settings.uiLang ? null : { type: 'lang', first: true }, // first launch: choose language
   statsQA: [],
 };
 
@@ -37,23 +40,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 const rs = (n) => `₹${inr(n)}`;
-
-// ---------------------------------------------------------------------------
-// Example phrases (also used by the "type instead" sheet for quick demos)
-const EXAMPLES = {
-  order: [
-    'Sharma Traders ko 50 pipe, 360 rupaye each, 18% GST',
-    'शर्मा ट्रेडर्स को पचास पाइप, साढ़े तीन सौ रुपये हर एक, अठारह प्रतिशत जीएसटी',
-    'Gupta Hardware ke liye 20 bori cement 380 rupaye aur 50 elbow 25 rupaye, 18% GST',
-    'Patel Brothers Gujarat wale ko 40 pipe 360 rupaye, GST 18',
-    'Verma Kirana ko 10 kilo cheeni 48 rupaye kilo',
-  ],
-  edit: [
-    'Quantity 60 kar do', 'GST 12 percent', 'Customer ka naam Verma Stores kar do', 'State Gujarat',
-    'Aur 20 elbow 25 rupaye', 'Haan confirm', 'Wapas suno',
-  ],
-  stats: ['Is hafte kitne pipe bike?', 'Aaj ki sale kitni hui?', 'Sabse zyada kya bika?', 'Is hafte kitne bill bane?'],
-};
+const lang = () => getLang();
+const avatarClass = (name) => `av-${[...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6}`;
 
 // ---------------------------------------------------------------------------
 // Draft helpers
@@ -89,40 +77,60 @@ function missingFields(d) {
   return m;
 }
 
+// --- spoken lines (in the chosen language, with an English copy) -------------
 function followUp(m) {
-  const it = m.index != null ? state.draft.items[m.index] : null;
-  const name = it?.name || 'Item';
-  switch (m.field) {
-    case 'customer': return { roman: 'Customer ka naam kya hai?', hindi: 'कस्टमर का नाम क्या है?' };
-    case 'items': return { roman: 'Kya saman hai? Item, quantity aur rate boliye.', hindi: 'क्या सामान है? आइटम, क्वांटिटी और रेट बोलिए।' };
-    case 'item': return { roman: 'Kaunsa item hai?', hindi: 'कौन सा आइटम है?' };
-    case 'qty': return { roman: `${name} kitne chahiye?`, hindi: `${name} कितने चाहिए?` };
-    case 'rate': return { roman: `${name} ka rate kitna hai?`, hindi: `${name} का रेट कितना है?` };
-    case 'gst': return { roman: 'Kitna percent GST lagana hai?', hindi: 'कितना परसेंट जीएसटी लगाना है?' };
-    case 'state': return { roman: 'Customer kis state se hai?', hindi: 'कस्टमर किस स्टेट से है?' };
-    default: return null;
-  }
+  const name = (m.index != null && state.draft.items[m.index]?.name) || '';
+  const key = { customer: 'say.customer', items: 'say.items', item: 'say.item', qty: 'say.qty', rate: 'say.rate', gst: 'say.gst', state: 'say.state' }[m.field];
+  return line((tt) => tt(key, name || tt('item')));
 }
 
 function readback(d) {
-  const t = draftTotals(d);
-  const ro = d.items.map((it) => `${num(it.qty)} ${it.name.toLowerCase()}, ${inr(it.rate)} rupaye each`).join(', aur ');
-  const hi = d.items.map((it) => `${num(it.qty)} ${it.name}, ${inr(it.rate)} रुपये each`).join(', और ');
-  const tax = t.inter ? 'IGST' : 'GST';
-  return {
-    roman: `${d.customer} ke liye ${ro}, ${num(d.gstRate)}% ${tax}, total ${inr(t.total)} rupaye. Confirm karein?`,
-    hindi: `${d.customer} के लिए ${hi}, ${num(d.gstRate)} परसेंट ${t.inter ? 'IGST' : 'जीएसटी'}, टोटल ${inr(t.total)} रुपये। कन्फर्म करें?`,
-  };
+  const tot = draftTotals(d);
+  return line((tt) => tt(
+    'say.readback',
+    d.customer,
+    d.items.map((it) => tt('say.line', num(it.qty), it.name.toLowerCase(), inr(it.rate))).join(tt('say.and')),
+    num(d.gstRate),
+    tot.inter ? 'IGST' : 'GST',
+    inr(tot.total),
+  ));
 }
 
-function talk(line) {
-  if (!line) return;
-  state.say = line;
-  if (settings.speak) speak(line.roman, line.hindi);
+// --- assistant voice + Siri-style caption ------------------------------------
+const assist = document.getElementById('assist');
+let assistTimer = null;
+let warnedNoVoice = '';
+function showAssist(text) {
+  clearTimeout(assistTimer);
+  assist.querySelector('p').textContent = text;
+  assist.hidden = false;
+  requestAnimationFrame(() => assist.classList.add('on'));
+}
+function hideAssist() {
+  assist.classList.remove('on');
+  assistTimer = setTimeout(() => { assist.hidden = true; }, 250);
+}
+function say(l) {
+  if (lang() !== 'en' && !hasVoiceFor(lang()) && warnedNoVoice !== lang()) {
+    warnedNoVoice = lang();
+    setTimeout(() => toast(t('noTtsToast')), 400);
+  }
+  speak(l, { lang: lang(), onStart: () => showAssist(l.text), onEnd: hideAssist });
+}
+function stopSpeaking() {
+  stopVoice();
+  hideAssist();
+}
+assist.addEventListener('click', stopSpeaking);
+
+function talk(l) {
+  if (!l) return;
+  state.say = l;
+  if (settings.speak) say(l);
 }
 
 /** Re-check the draft after any change; speak a read-back or the next follow-up question. */
-function refreshDraft({ speakMode = null, changes = null } = {}) {
+function refreshDraft({ speakMode = null, changes = [] } = {}) {
   const miss = missingFields(state.draft);
   state.awaiting = miss[0] || null;
   if (speakMode === 'readback') {
@@ -130,15 +138,10 @@ function refreshDraft({ speakMode = null, changes = null } = {}) {
   } else if (speakMode === 'patch') {
     if (miss.length) {
       const f = followUp(miss[0]);
-      talk({ roman: `Theek hai. ${f.roman}`, hindi: `ठीक है। ${f.hindi}` });
+      talk({ text: `${t('say.ok')} ${f.text}`, en: `Okay. ${f.en}` });
     } else {
-      const t = draftTotals(state.draft);
-      const c = changes?.roman ? `, ${changes.roman}` : '';
-      const ch = changes?.hindi ? `, ${changes.hindi}` : '';
-      talk({
-        roman: `Theek hai${c}. Naya total ${inr(t.total)} rupaye. Confirm karein?`,
-        hindi: `ठीक है${ch}। नया टोटल ${inr(t.total)} रुपये। कन्फर्म करें?`,
-      });
+      const tot = draftTotals(state.draft);
+      talk(line((tt) => tt('say.changed', changes.map(([k, v]) => tt(k, v)).join(', '), inr(tot.total))));
     }
   }
   render();
@@ -146,26 +149,24 @@ function refreshDraft({ speakMode = null, changes = null } = {}) {
 
 function applyPatch(p) {
   const d = state.draft;
-  const ro = [];
-  const hi = [];
-  if (p.customer != null) { d.customer = p.customer; ro.push(`customer ${p.customer}`); hi.push(`कस्टमर ${p.customer}`); }
+  const ch = [];
+  if (p.customer != null) { d.customer = p.customer; ch.push(['say.chCustomer', p.customer]); }
   if (p.customerState) {
     d.customerState = p.customerState;
     d.needState = false;
-    const inter = settings.homeState && p.customerState !== settings.homeState;
-    ro.push(`state ${p.customerState}${inter ? ', IGST lagega' : ''}`);
-    hi.push(`स्टेट ${p.customerState}${inter ? ', IGST लगेगा' : ''}`);
+    ch.push(['say.chState', p.customerState]);
+    if (settings.homeState && p.customerState !== settings.homeState) ch.push(['say.chIgst']);
   }
   if (p.needState) d.needState = true;
-  if (p.gstRate != null) { d.gstRate = p.gstRate; ro.push(`GST ${num(p.gstRate)}%`); hi.push(`जीएसटी ${num(p.gstRate)} परसेंट`); }
+  if (p.gstRate != null) { d.gstRate = p.gstRate; ch.push(['say.chGst', num(p.gstRate)]); }
   for (const ip of p.items || []) {
     while (d.items.length <= ip.index) d.items.push(blankItem());
     const it = d.items[ip.index];
-    if (ip.name != null) { it.name = ip.name; it.hsn = hsnFor(ip.name) || it.hsn; ro.push(`item ${ip.name}`); hi.push(`आइटम ${ip.name}`); }
-    if (ip.qty != null) { it.qty = ip.qty; ro.push(`quantity ${num(ip.qty)}`); hi.push(`क्वांटिटी ${num(ip.qty)}`); }
-    if (ip.rate != null) { it.rate = ip.rate; ro.push(`rate ${inr(ip.rate)}`); hi.push(`रेट ${inr(ip.rate)}`); }
+    if (ip.name != null) { it.name = ip.name; it.hsn = hsnFor(ip.name) || it.hsn; ch.push(['say.chItem', ip.name]); }
+    if (ip.qty != null) { it.qty = ip.qty; ch.push(['say.chQty', num(ip.qty)]); }
+    if (ip.rate != null) { it.rate = ip.rate; ch.push(['say.chRate', inr(ip.rate)]); }
   }
-  return { roman: ro.join(', '), hindi: hi.join(', ') };
+  return ch;
 }
 
 function discardDraft() {
@@ -178,7 +179,7 @@ function discardDraft() {
 // ---------------------------------------------------------------------------
 // Utterance routing
 function looksLikeOrder(text) {
-  const o = parseOrder(text);
+  const o = parseOrder(text, lang());
   return !!o.customer && o.items.some((it) => it.qty != null);
 }
 
@@ -186,17 +187,17 @@ function handleUtterance(raw, mode, alts = [raw]) {
   const text = String(raw || '').trim();
   if (!text) return;
   if ((state.view === 'confirm' || state.view === 'edit') && state.draft) { handleCommand(text); return; }
-  if (interpretCommand(text, { items: [] }).action === 'rerecord') { startListening('order'); return; }
-  if (isStatsQuestion(text) || (mode === 'stats' && !looksLikeOrder(text))) { answerStats(text); return; }
+  if (interpretCommand(text, { items: [] }, null, lang()).action === 'rerecord') { startListening('order'); return; }
+  if (isStatsQuestion(text, lang()) || (mode === 'stats' && !looksLikeOrder(text))) { answerStats(text); return; }
   newOrder(text, alts);
 }
 
 function newOrder(text, alts) {
-  const parsed = [...new Set([text, ...(alts || [])])].filter(Boolean).map(parseOrder);
+  const parsed = [...new Set([text, ...(alts || [])])].filter(Boolean).map((x) => parseOrder(x, lang()));
   const best = parsed.reduce((a, b) => (scoreOrder(b) > scoreOrder(a) ? b : a));
   if (!best.customer && !best.items.length && best.gstRate == null) {
-    talk({ roman: 'Samajh nahi aaya. Customer, item, quantity, rate aur GST boliye.', hindi: 'समझ नहीं आया। कस्टमर, आइटम, क्वांटिटी, रेट और जीएसटी बोलिए।' });
-    toast(`Samajh nahi aaya: “${text}”`);
+    talk(line((tt) => tt('say.notUnderstood')));
+    toast(t('notUnderstoodToast', text));
     render();
     return;
   }
@@ -207,7 +208,7 @@ function newOrder(text, alts) {
 }
 
 function handleCommand(text) {
-  const r = interpretCommand(text, state.draft, state.awaiting);
+  const r = interpretCommand(text, state.draft, state.awaiting, lang());
   state.draft.lastHeard = text;
   switch (r.action) {
     case 'rerecord':
@@ -219,29 +220,29 @@ function handleCommand(text) {
       return;
     case 'cancel':
       discardDraft();
-      talk({ roman: 'Theek hai, bill cancel kar diya.', hindi: 'ठीक है, बिल कैंसल कर दिया।' });
+      talk(line((tt) => tt('say.cancelled')));
       render();
       return;
     case 'replace':
       state.draft = draftFrom(r.order);
       refreshDraft({ speakMode: 'readback' });
       return;
-    case 'append':
+    case 'append': {
       r.items.forEach((it) => state.draft.items.push(toDraftItem(it)));
       if (r.gstRate != null) state.draft.gstRate = r.gstRate;
-      refreshDraft({
-        speakMode: 'patch',
-        changes: {
-          roman: `${r.items.map((i) => `${num(i.qty)} ${i.name.toLowerCase()}`).join(', ')} jod diya`,
-          hindi: `${r.items.map((i) => `${num(i.qty)} ${i.name}`).join(', ')} जोड़ दिया`,
-        },
-      });
+      const tot = draftTotals(state.draft);
+      const missing = missingFields(state.draft);
+      if (missing.length) { refreshDraft({ speakMode: 'patch' }); return; }
+      state.awaiting = null;
+      talk(line((tt) => tt('say.changed', tt('say.added', r.items.map((i) => `${num(i.qty)} ${i.name.toLowerCase()}`).join(', ')), inr(tot.total))));
+      render();
       return;
+    }
     case 'patch':
       refreshDraft({ speakMode: 'patch', changes: applyPatch(r.patch) });
       return;
     default:
-      talk({ roman: 'Samajh nahi aaya. Jaise boliye: "Quantity 60 kar do".', hindi: 'समझ नहीं आया। जैसे बोलिए: क्वांटिटी 60 कर दो।' });
+      talk(line((tt) => tt('say.notUnderstoodCmd')));
       render();
   }
 }
@@ -252,7 +253,7 @@ function confirmDraft() {
   if (miss.length) {
     state.awaiting = miss[0];
     talk(followUp(miss[0]));
-    toast('Amber fields bharna zaroori hai');
+    toast(t('amberToast'));
     render();
     return;
   }
@@ -262,20 +263,18 @@ function confirmDraft() {
   state.draft = null;
   state.awaiting = null;
   state.view = 'done';
-  const t = invoiceTotals(inv, settings);
-  talk({
-    roman: `Bill ban gaya. Total ${inr(t.total)} rupaye. WhatsApp pe bhejne ke liye button dabaiye.`,
-    hindi: `बिल बन गया। टोटल ${inr(t.total)} रुपये। व्हाट्सऐप पे भेजने के लिए बटन दबाइए।`,
-  });
+  const tot = invoiceTotals(inv, settings);
+  talk(line((tt) => tt('say.done', inr(tot.total))));
   render();
 }
 
 function answerStats(text) {
-  const a = answerQuestion(text, allInvoices(), settings);
-  state.statsQA = [{ q: text, a: a.roman }, ...state.statsQA].slice(0, 3);
+  const d = statsAnswerData(text, allInvoices(), settings, new Date(), lang());
+  const l = line((tt) => wordAnswer(d, tt));
+  state.statsQA = [{ q: text, a: l.text }, ...state.statsQA].slice(0, 3);
   state.tab = 'stats';
   state.view = 'home';
-  talk(a);
+  talk(l);
   render();
 }
 
@@ -287,16 +286,14 @@ function startListening(mode = listenMode()) {
   stopSpeaking();
   if (!canListen || !window.isSecureContext) {
     openType(mode);
-    toast(!canListen
-      ? 'Is browser mein voice nahi hai (Chrome / Edge use karein). Abhi type karke try karein.'
-      : 'Mic ke liye HTTPS ya localhost chahiye. Abhi type karke try karein.');
+    toast(!canListen ? t('noVoiceToast') : t('httpsToast'));
     return;
   }
   state.listen = { mode, final: '', interim: '', error: '' };
   state.sheet = null;
   render();
   listener.start({
-    lang: settings.lang,
+    lang: recognitionTag(lang()),
     onUpdate: (final, interim) => {
       if (!state.listen) return;
       state.listen.final = final;
@@ -315,7 +312,8 @@ function startListening(mode = listenMode()) {
 }
 
 function showListenError(err) {
-  state.listen = { ...(state.listen || { mode: listenMode(), final: '', interim: '' }), error: ERRORS[err] || `Voice error: ${err}` };
+  const msg = t(`errors.${err}`) || t('errors.other', err);
+  state.listen = { ...(state.listen || { mode: listenMode(), final: '', interim: '' }), error: msg };
   render();
 }
 
@@ -344,7 +342,7 @@ function downloadPdf(inv) {
 }
 
 async function shareWhatsApp(inv) {
-  const text = shareText(inv, settings);
+  const text = shareText(inv, settings, lang());
   const file = new File([buildInvoicePdf(inv, settings)], pdfName(inv), { type: 'application/pdf' });
   const touch = window.matchMedia('(pointer: coarse)').matches;
   if (touch && navigator.canShare?.({ files: [file] })) {
@@ -359,7 +357,7 @@ async function shareWhatsApp(inv) {
   window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
   if (!touch) {
     downloadPdf(inv);
-    toast('PDF download ho gaya — WhatsApp chat mein attach karein');
+    toast(t('pdfToast'));
   }
 }
 
@@ -378,9 +376,9 @@ function when(iso) {
   const d = new Date(iso);
   const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   const days = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
-  if (days === 0) return `Aaj ${time}`;
-  if (days === 1) return `Kal ${time}`;
-  if (days < 7) return `${days} din pehle`;
+  if (days === 0) return `${t('today')} ${time}`;
+  if (days === 1) return `${t('yesterday')} ${time}`;
+  if (days < 7) return t('daysAgo', days);
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
@@ -389,12 +387,12 @@ const stateOptions = (selected, placeholder) => `<option value="">${esc(placehol
 
 const unitOptions = (selected) => UNIT_LABELS.map((u) => `<option ${u === selected ? 'selected' : ''}>${u}</option>`).join('');
 
-function totalsHtml(t, id = '') {
-  const tax = t.inter
-    ? `<div><span>IGST ${num(t.rate)}%</span><b>${rs(t.igst)}</b></div>`
-    : `<div><span>CGST ${num(t.rate / 2)}%</span><b>${rs(t.cgst)}</b></div><div><span>SGST ${num(t.rate / 2)}%</span><b>${rs(t.sgst)}</b></div>`;
-  return `<div class="totals" ${id ? `id="${id}"` : ''}><div><span>Subtotal</span><b>${rs(t.subtotal)}</b></div>${tax}
-    <div class="grand"><span>Grand Total</span><b>${rs(t.total)}</b></div></div>`;
+function totalsHtml(tot, id = '') {
+  const tax = tot.inter
+    ? `<div><span>IGST ${num(tot.rate)}%</span><b>${rs(tot.igst)}</b></div>`
+    : `<div><span>CGST ${num(tot.rate / 2)}%</span><b>${rs(tot.cgst)}</b></div><div><span>SGST ${num(tot.rate / 2)}%</span><b>${rs(tot.sgst)}</b></div>`;
+  return `<div class="totals" ${id ? `id="${id}"` : ''}><div><span>${t('subtotal')}</span><b>${rs(tot.subtotal)}</b></div>${tax}
+    <div class="grand"><span>${t('grandTotal')}</span><b>${rs(tot.total)}</b></div></div>`;
 }
 
 function gstChips(current) {
@@ -409,27 +407,29 @@ function gstChips(current) {
 // ---------------------------------------------------------------------------
 // Views
 function topbar() {
+  const name = shopName(settings);
   return `<header class="topbar">
-    <div class="brand"><span class="logo">${icon('mic')}</span>
-      <div class="brand-text"><b>${esc(shopName(settings))}</b><small>BolBill · bolo aur GST bill banao</small></div></div>
+    <div class="brand"><span class="avatar brand-avatar" aria-hidden="true">${esc(name.trim()[0] || 'B')}</span>
+      <div class="brand-text"><b>${esc(name)}</b><small>BolBill · ${esc(t('tagline'))}</small></div></div>
     <div class="top-actions">
-      <button class="icon-btn" data-act="type" aria-label="Type karein">${icon('keyboard')}</button>
-      <button class="icon-btn" data-act="settings" aria-label="Settings">${icon('settings')}</button>
+      <button class="icon-btn" data-act="lang" aria-label="${esc(t('appLanguage'))}">${icon('globe')}</button>
+      <button class="icon-btn" data-act="type" aria-label="${esc(t('typeInstead'))}">${icon('keyboard')}</button>
+      <button class="icon-btn" data-act="settings" aria-label="${esc(t('settings'))}">${icon('settings')}</button>
     </div>
   </header>`;
 }
 
 function dock() {
   const editing = state.view === 'confirm' || state.view === 'edit';
-  const label = state.listen ? 'Sun raha hoon…' : editing ? 'Bol ke badlein' : 'Tap to Speak';
-  const on = (t) => (state.view === 'home' && state.tab === t ? 'on' : '');
+  const label = state.listen ? t('micListening') : editing ? t('micEdit') : t('micIdle');
+  const on = (x) => (state.view === 'home' && state.tab === x ? 'on' : '');
   return `<nav class="dock" aria-label="Main">
-    <button class="tab ${on('bills')}" data-act="tab" data-v="bills">${icon('receipt')}<span>Bills</span></button>
+    <button class="tab ${on('bills')}" data-act="tab" data-v="bills">${icon('receipt')}<span>${esc(t('tabBills'))}</span></button>
     <div class="mic-wrap">
-      <button class="mic ${state.listen ? 'live' : ''} ${state.awaiting && !state.listen ? 'attention' : ''}" data-act="mic" aria-label="${label}">${icon('mic')}</button>
-      <span class="mic-label">${label}</span>
+      <button class="mic ${state.listen ? 'live' : ''} ${state.awaiting && !state.listen ? 'attention' : ''}" data-act="mic" aria-label="${esc(label)}">${icon('mic')}</button>
+      <span class="mic-label">${esc(label)}</span>
     </div>
-    <button class="tab ${on('stats')}" data-act="tab" data-v="stats">${icon('chart')}<span>Store Stats</span></button>
+    <button class="tab ${on('stats')}" data-act="tab" data-v="stats">${icon('chart')}<span>${esc(t('tabStats'))}</span></button>
   </nav>`;
 }
 
@@ -439,27 +439,27 @@ function viewHome() {
   const week = summarize(invoices, settings, 'week');
   const needsSetup = !isValidUpi(settings.upiId) || !settings.homeState;
   const rows = invoices.slice(0, 12).map((inv) => {
-    const t = invoiceTotals(inv, settings);
+    const tot = invoiceTotals(inv, settings);
     const what = inv.items.map((it) => `${num(it.qty)} ${it.name}`).join(', ');
     return `<li><button class="bill-row" data-act="open-inv" data-id="${esc(inv.id)}">
-      <span class="avatar" aria-hidden="true">${esc(inv.customer.trim()[0] || '?')}</span>
+      <span class="avatar ${avatarClass(inv.customer)}" aria-hidden="true">${esc(inv.customer.trim()[0] || '?')}</span>
       <span class="bill-main"><b>${esc(inv.customer)}</b><small>${esc(what)}</small><small class="when">${when(inv.date)}</small></span>
-      <span class="bill-amt"><b>${rs(t.total)}</b><small class="tag ${t.inter ? 'igst' : ''}">${t.inter ? 'IGST' : 'CGST+SGST'}</small></span>
+      <span class="bill-amt"><b>${rs(tot.total)}</b><small class="tag ${tot.inter ? 'igst' : ''}">${tot.inter ? 'IGST' : 'CGST+SGST'}</small></span>
     </button></li>`;
   }).join('');
   return `<section class="screen">
-    ${needsSetup ? `<button class="banner" data-act="settings">${icon('alert')}<span><b>Ek baar setup karein</b><small>UPI ID aur apni state daalein — QR aur sahi GST ke liye</small></span><em>Setup</em></button>` : ''}
-    ${state.draft ? `<button class="banner draft" data-act="resume">${icon('pencil')}<span><b>Adhoora bill${state.draft.customer ? `: ${esc(state.draft.customer)}` : ''}</b><small>Tap karke poora karein</small></span><em>Continue</em></button>` : ''}
+    ${needsSetup ? `<button class="banner" data-act="settings">${icon('alert')}<span><b>${esc(t('setupTitle'))}</b><small>${esc(t('setupBody'))}</small></span><em>${esc(t('setupBtn'))}</em></button>` : ''}
+    ${state.draft ? `<button class="banner draft" data-act="resume">${icon('pencil')}<span><b>${esc(t('draftTitle'))}${state.draft.customer ? `: ${esc(state.draft.customer)}` : ''}</b><small>${esc(t('draftBody'))}</small></span><em>${esc(t('draftBtn'))}</em></button>` : ''}
     <div class="card hero">
-      <div><span class="eyebrow">Aaj ki sale</span><div class="big">${rs(today.revenue)}</div><span class="sub">${today.bills} bill · ${num(today.items)} items</span></div>
-      <div class="hero-side"><span class="eyebrow">Is hafte</span><div class="mid">${rs(week.revenue)}</div><span class="sub">${week.bills} bill</span></div>
+      <div><span class="eyebrow">${esc(t('todaySales'))}</span><div class="big">${rs(today.revenue)}</div><span class="sub">${esc(t('billsItems', today.bills, num(today.items)))}</span></div>
+      <div class="hero-side"><span class="eyebrow">${esc(t('thisWeek'))}</span><div class="mid">${rs(week.revenue)}</div><span class="sub">${esc(t('bills', week.bills))}</span></div>
     </div>
     <div class="card hint">
-      <span class="eyebrow">${icon('mic')} Neeche mic dabaiye aur poora order boliye</span>
-      <p class="quote">“Sharma Traders ko 50 pipe, 360 rupaye each, 18% GST”</p>
-      <button class="link" data-act="type">${icon('keyboard')} Ya type karke try karein</button>
+      <span class="eyebrow">${icon('mic')} ${esc(t('hintTitle'))}</span>
+      <p class="quote">${esc(t('hintExample'))}</p>
+      <button class="link" data-act="type">${icon('keyboard')} ${esc(t('orType'))}</button>
     </div>
-    <h2 class="section-title">Recent Bills <span>${invoices.length}</span></h2>
+    <h2 class="section-title">${esc(t('recentBills'))} <span>${invoices.length}</span></h2>
     <ul class="bill-list">${rows}</ul>
   </section>`;
 }
@@ -467,19 +467,20 @@ function viewHome() {
 function chart(series) {
   const max = Math.max(...series.map((s) => s.revenue), 1);
   const peak = series.reduce((a, b) => (b.revenue > a.revenue ? b : a));
-  return `<div class="chart" role="group" aria-label="Pichhle 7 din ki sale">
+  const label = (s) => (s.today ? t('today') : t('days')[s.date.getDay()]);
+  return `<div class="chart" role="group" aria-label="${esc(t('dailySales'))}">
     ${series.map((s) => `<div class="bar-col">
-      <button class="bar-hit" aria-label="${s.label}: ${rs(s.revenue)}, ${s.bills} bill">
-        <span class="tip">${rs(s.revenue)}<small>${s.bills} bill</small></span>
+      <button class="bar-hit" aria-label="${esc(label(s))}: ${rs(s.revenue)}, ${esc(t('bills', s.bills))}">
+        <span class="tip">${rs(s.revenue)}<small>${esc(t('bills', s.bills))}</small></span>
         ${s === peak && s.revenue ? `<span class="bar-val">${rs(s.revenue)}</span>` : ''}
         <span class="bar ${s.today ? 'today' : ''}" style="height:${s.revenue ? Math.max(3, (s.revenue / max) * 100) : 0}%"></span>
       </button>
-      <span class="bar-label ${s.today ? 'today' : ''}">${s.label}</span>
+      <span class="bar-label ${s.today ? 'today' : ''}">${esc(label(s))}</span>
     </div>`).join('')}
   </div>
-  <details class="table-view"><summary>Table mein dekhein</summary>
-    <table><thead><tr><th>Din</th><th>Bills</th><th>Sale</th></tr></thead><tbody>
-    ${series.map((s) => `<tr><td>${s.date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}</td><td>${s.bills}</td><td>${rs(s.revenue)}</td></tr>`).join('')}
+  <details class="table-view"><summary>${esc(t('asTable'))}</summary>
+    <table><thead><tr><th>${esc(t('thDay'))}</th><th>${esc(t('billsLabel'))}</th><th>${esc(t('totalSales'))}</th></tr></thead><tbody>
+    ${series.map((s) => `<tr><td>${esc(label(s))} · ${s.date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</td><td>${s.bills}</td><td>${rs(s.revenue)}</td></tr>`).join('')}
     </tbody></table></details>`;
 }
 
@@ -488,185 +489,180 @@ function viewStats() {
   const s = summarize(invoices, settings, state.range);
   const series = dailySeries(invoices, settings);
   const topMax = Math.max(...s.top.map((e) => e.qty), 1);
-  const label = state.range === 'today' ? 'Aaj' : 'Is hafte (7 din)';
+  const label = state.range === 'today' ? t('today') : t('weekLabel');
   const top = s.top.slice(0, 5).map((e, i) => `<li>
       <span class="rank">${i + 1}</span>
       <span class="top-main"><b>${esc(e.name)}</b><span class="meter"><span style="width:${(e.qty / topMax) * 100}%"></span></span></span>
       <span class="top-num"><b>${num(e.qty)}</b><small>${esc(e.unit)} · ${rs(e.amount)}</small></span>
-    </li>`).join('') || '<li class="empty">Abhi koi sale nahi</li>';
+    </li>`).join('') || `<li class="empty">${esc(t('noSales'))}</li>`;
   const qa = state.statsQA.map((x) => `<div class="qa"><p class="q">“${esc(x.q)}”</p><p class="a">${icon('speaker')} ${esc(x.a)}</p></div>`).join('');
   return `<section class="screen">
     <div class="seg" role="tablist">
-      <button role="tab" class="${state.range === 'today' ? 'on' : ''}" data-act="range" data-v="today" aria-selected="${state.range === 'today'}">Aaj</button>
-      <button role="tab" class="${state.range === 'week' ? 'on' : ''}" data-act="range" data-v="week" aria-selected="${state.range === 'week'}">Is hafte</button>
+      <button role="tab" class="${state.range === 'today' ? 'on' : ''}" data-act="range" data-v="today" aria-selected="${state.range === 'today'}">${esc(t('today'))}</button>
+      <button role="tab" class="${state.range === 'week' ? 'on' : ''}" data-act="range" data-v="week" aria-selected="${state.range === 'week'}">${esc(t('thisWeek'))}</button>
     </div>
     <div class="card stat-hero">
-      <span class="eyebrow">Total sale · ${label}</span>
+      <span class="eyebrow">${esc(t('totalSales'))} · ${esc(label)}</span>
       <div class="big">${rs(s.revenue)}</div>
       <div class="kpis">
-        <div><b>${num(s.items)}</b><small>Items bike</small></div>
-        <div><b>${s.bills}</b><small>Bills</small></div>
-        <div><b>${rs(s.bills ? Math.round(s.revenue / s.bills) : 0)}</b><small>Avg bill</small></div>
+        <div><b>${num(s.items)}</b><small>${esc(t('itemsSold'))}</small></div>
+        <div><b>${s.bills}</b><small>${esc(t('billsLabel'))}</small></div>
+        <div><b>${rs(s.bills ? Math.round(s.revenue / s.bills) : 0)}</b><small>${esc(t('avgBill'))}</small></div>
       </div>
     </div>
     <div class="card ask">
-      <h3>${icon('mic')} Mic se poochiye</h3>
+      <h3>${icon('mic')} ${esc(t('askTitle'))}</h3>
       ${qa}
-      <p class="muted">Neeche mic dabaiye aur boliye — ya sawaal tap karein:</p>
-      <div class="chips wrap">${EXAMPLES.stats.map((q) => `<button class="chip" data-act="ask" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <p class="muted">${esc(t('askHint'))}</p>
+      <div class="chips wrap">${t('examples.stats').map((q) => `<button class="chip" data-act="ask" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     </div>
-    <div class="card"><h3>Top-selling items <small>${label}</small></h3><ul class="top-list">${top}</ul></div>
-    <div class="card"><h3>Roz ki sale <small>pichhle 7 din</small></h3>${chart(series)}</div>
+    <div class="card"><h3>${esc(t('topItems'))} <small>${esc(label)}</small></h3><ul class="top-list">${top}</ul></div>
+    <div class="card"><h3>${esc(t('dailySales'))} <small>${esc(t('last7'))}</small></h3>${chart(series)}</div>
   </section>`;
 }
 
 function viewConfirm() {
   const d = state.draft;
-  const t = draftTotals(d);
+  const tot = draftTotals(d);
   const miss = missingFields(d);
   const M = (f, i) => (miss.some((m) => m.field === f && (i == null || m.index === i)) ? 'missing' : '');
   const A = (f, i) => (state.awaiting && state.awaiting.field === f && (i == null || state.awaiting.index === i) ? 'asking' : '');
   const custState = d.customerState || settings.homeState;
-  const supply = !settings.homeState ? 'Shop ki state settings mein daalein' : t.inter ? 'Dusri state → IGST' : 'Same state → CGST + SGST';
+  const supply = !settings.homeState ? t('addShopState') : tot.inter ? t('otherState') : t('sameState');
   const items = d.items.map((it, i) => {
-    const line = t.lines[i];
+    const ln = tot.lines[i];
     return `<div class="item">
       <button class="field ${M('item', i)} ${A('item', i)}" data-act="field" data-field="name" data-i="${i}">
-        <span class="label">Item${d.items.length > 1 ? ` ${i + 1}` : ''}</span>
-        <span class="value">${it.name ? esc(it.name) : 'Item ka naam?'}</span>${icon('pencil', 'edit-ic')}
+        <span class="label">${esc(t('item'))}${d.items.length > 1 ? ` ${i + 1}` : ''}</span>
+        <span class="value">${it.name ? esc(it.name) : esc(t('itemNamePh'))}</span>${icon('pencil', 'edit-ic')}
       </button>
       <div class="nums">
         <button class="num ${M('qty', i)} ${A('qty', i)}" data-act="field" data-field="qty" data-i="${i}">
-          <span class="label">Qty</span><span class="value">${it.qty != null ? num(it.qty) : '?'}</span><small>${esc(it.unit || 'pcs')}</small></button>
+          <span class="label">${esc(t('qty'))}</span><span class="value">${it.qty != null ? num(it.qty) : '?'}</span><small>${esc(it.unit || 'pcs')}</small></button>
         <span class="op" aria-hidden="true">×</span>
         <button class="num ${M('rate', i)} ${A('rate', i)}" data-act="field" data-field="rate" data-i="${i}">
-          <span class="label">Rate</span><span class="value">${it.rate != null ? rs(it.rate) : '?'}</span><small>each</small></button>
-        <div class="num result"><span class="label">= Amount</span><span class="value">${rs(line.amount)}</span></div>
+          <span class="label">${esc(t('rate'))}</span><span class="value">${it.rate != null ? rs(it.rate) : '?'}</span><small>${esc(t('each'))}</small></button>
+        <div class="num result"><span class="label">${esc(t('amount'))}</span><span class="value">${rs(ln.amount)}</span></div>
       </div>
     </div>`;
-  }).join('') || `<button class="field missing asking" data-act="edit"><span class="label">Items</span><span class="value">Item, quantity aur rate bolein</span>${icon('plus', 'edit-ic')}</button>`;
+  }).join('') || `<button class="field missing asking" data-act="edit"><span class="label">${esc(t('items'))}</span><span class="value">${esc(t('itemsMissing'))}</span>${icon('plus', 'edit-ic')}</button>`;
 
   return `<section class="screen confirm">
     <div class="confirm-head">
-      <div><span class="eyebrow">Step 2 · Check karein</span><h2>Bill ka summary</h2></div>
-      <button class="icon-btn" data-act="discard" aria-label="Bill hatao">${icon('x')}</button>
+      <div><span class="eyebrow">${esc(t('step2'))}</span><h2>${esc(t('billSummary'))}</h2></div>
+      <button class="icon-btn" data-act="discard" aria-label="${esc(t('discard'))}">${icon('x')}</button>
     </div>
-    ${state.say ? `<div class="say ${miss.length ? 'ask' : ''}">${icon('speaker')}<span>${esc(state.say.roman)}</span><button class="link" data-act="replay">Phir suno</button></div>` : ''}
-    <p class="heard">Aapne bola: “${esc(d.lastHeard || d.transcript || '')}”</p>
+    ${state.say ? `<div class="say ${miss.length ? 'ask' : ''}">${icon('speaker')}<span>${esc(state.say.text)}</span><button class="link" data-act="replay">${esc(t('hearAgain'))}</button></div>` : ''}
+    <p class="heard">${esc(t('youSaid', d.lastHeard || d.transcript || ''))}</p>
     <div class="card bill-card">
       <button class="field big ${M('customer')} ${A('customer')}" data-act="field" data-field="customer">
-        <span class="label">Customer</span><span class="value">${d.customer ? esc(d.customer) : 'Naam bolein ya tap karein'}</span>${icon('pencil', 'edit-ic')}
+        <span class="label">${esc(t('customer'))}</span><span class="value">${d.customer ? esc(d.customer) : esc(t('customerPh'))}</span>${icon('pencil', 'edit-ic')}
       </button>
       <button class="field slim ${M('state')} ${A('state')}" data-act="field" data-field="state">
-        <span class="label">State</span><span class="value">${esc(custState || 'Set nahi')} <small>${supply}</small></span>${icon('pencil', 'edit-ic')}
+        <span class="label">${esc(t('state'))}</span><span class="value">${esc(custState || t('notSet'))} <small>${esc(supply)}</small></span>${icon('pencil', 'edit-ic')}
       </button>
       ${items}
       <div class="gst ${M('gst')} ${A('gst')}">
-        <span class="label">GST rate${d.gstRate == null ? ' — kitna lagana hai?' : ''}</span>
+        <span class="label">${esc(t('gstRate'))}${d.gstRate == null ? esc(t('gstAsk')) : ''}</span>
         <div class="chips">${gstChips(d.gstRate)}</div>
       </div>
-      ${totalsHtml(t)}
+      ${totalsHtml(tot)}
     </div>
-    <button class="btn go xl" data-act="confirm">${icon('check')} Confirm · Bill banao</button>
+    <button class="btn primary xl" data-act="confirm">${icon('check')} ${esc(t('confirmBtn'))}</button>
     <div class="btn-row">
-      <button class="btn ghost" data-act="edit">${icon('pencil')} Edit Manually</button>
-      <button class="btn ghost" data-act="rerecord">${icon('redo')} Re-record</button>
+      <button class="btn ghost" data-act="edit">${icon('pencil')} ${esc(t('editManually'))}</button>
+      <button class="btn ghost" data-act="rerecord">${icon('redo')} ${esc(t('rerecord'))}</button>
     </div>
-    <p class="voice-tip">${icon('mic')} Mic dabakar badlein: “Quantity 60 kar do”, “GST 12 percent”, “Haan confirm”, “Wapas suno”</p>
+    <p class="voice-tip">${icon('mic')} ${esc(t('voiceTip'))}</p>
   </section>`;
 }
 
 function viewEdit() {
   const d = state.draft;
   const items = d.items.map((it, i) => `<div class="edit-item">
-      <div class="edit-item-head"><b>Item ${i + 1}</b>
-        <button class="icon-btn small" data-act="del-item" data-i="${i}" aria-label="Item ${i + 1} hatao">${icon('trash')}</button></div>
-      <label class="fld"><span>Item ka naam</span><input data-bind="name" data-i="${i}" value="${esc(it.name)}" autocomplete="off"></label>
+      <div class="edit-item-head"><b>${esc(t('itemN', i + 1))}</b>
+        <button class="icon-btn small" data-act="del-item" data-i="${i}" aria-label="${esc(t('removeItem', i + 1))}">${icon('trash')}</button></div>
+      <label class="fld"><span>${esc(t('fieldTitle.name'))}</span><input data-bind="name" data-i="${i}" value="${esc(it.name)}" autocomplete="off"></label>
       <div class="grid3">
-        <label class="fld"><span>Qty</span><input data-bind="qty" data-i="${i}" inputmode="decimal" value="${it.qty ?? ''}"></label>
-        <label class="fld"><span>Unit</span><select data-bind="unit" data-i="${i}">${unitOptions(it.unit)}</select></label>
-        <label class="fld"><span>Rate ₹</span><input data-bind="rate" data-i="${i}" inputmode="decimal" value="${it.rate ?? ''}"></label>
+        <label class="fld"><span>${esc(t('qty'))}</span><input data-bind="qty" data-i="${i}" inputmode="decimal" value="${it.qty ?? ''}"></label>
+        <label class="fld"><span>${esc(t('unit'))}</span><select data-bind="unit" data-i="${i}">${unitOptions(it.unit)}</select></label>
+        <label class="fld"><span>${esc(t('rateRs'))}</span><input data-bind="rate" data-i="${i}" inputmode="decimal" value="${it.rate ?? ''}"></label>
       </div>
-      <label class="fld"><span>HSN code (optional)</span><input data-bind="hsn" data-i="${i}" inputmode="numeric" value="${esc(it.hsn)}"></label>
+      <label class="fld"><span>${esc(t('hsn'))}</span><input data-bind="hsn" data-i="${i}" inputmode="numeric" value="${esc(it.hsn)}"></label>
     </div>`).join('');
   return `<section class="screen edit">
     <div class="confirm-head">
-      <div><span class="eyebrow">Edit Manually</span><h2>Bill badlein</h2></div>
-      <button class="icon-btn" data-act="edit-done" aria-label="Wapas">${icon('x')}</button>
+      <div><span class="eyebrow">${esc(t('editManually'))}</span><h2>${esc(t('editTitle'))}</h2></div>
+      <button class="icon-btn" data-act="edit-done" aria-label="${esc(t('back'))}">${icon('x')}</button>
     </div>
     <div class="card form">
-      <label class="fld"><span>Customer ka naam</span><input data-bind="customer" value="${esc(d.customer)}" autocomplete="off"></label>
-      <label class="fld"><span>Customer mobile (WhatsApp ke liye, optional)</span><input data-bind="mobile" inputmode="tel" value="${esc(d.mobile)}" placeholder="98XXXXXXXX"></label>
-      <label class="fld"><span>Customer ki state</span><select data-bind="customerState">${stateOptions(d.customerState || settings.homeState, 'Shop wali state')}</select></label>
-      <div class="fld"><span>GST rate</span><div class="chips">${gstChips(d.gstRate)}</div></div>
+      <label class="fld"><span>${esc(t('fieldTitle.customer'))}</span><input data-bind="customer" value="${esc(d.customer)}" autocomplete="off"></label>
+      <label class="fld"><span>${esc(t('customerMobile'))}</span><input data-bind="mobile" inputmode="tel" value="${esc(d.mobile)}" placeholder="98XXXXXXXX"></label>
+      <label class="fld"><span>${esc(t('fieldTitle.state'))}</span><select data-bind="customerState">${stateOptions(d.customerState || settings.homeState, t('sameAsShop'))}</select></label>
+      <div class="fld"><span>${esc(t('gstRate'))}</span><div class="chips">${gstChips(d.gstRate)}</div></div>
     </div>
     ${items}
-    <button class="btn ghost wide" data-act="add-item">${icon('plus')} Item jodein</button>
+    <button class="btn ghost wide" data-act="add-item">${icon('plus')} ${esc(t('addItem'))}</button>
     <div class="card">${totalsHtml(draftTotals(d), 'edit-totals')}</div>
-    <button class="btn go xl" data-act="edit-done">${icon('check')} Save karke wapas</button>
+    <button class="btn primary xl" data-act="edit-done">${icon('check')} ${esc(t('saveBack'))}</button>
   </section>`;
 }
 
 function viewDone() {
   const inv = state.invoice;
-  const t = invoiceTotals(inv, settings);
+  const tot = invoiceTotals(inv, settings);
   const link = paymentLink(inv, settings);
   const head = state.fromList
-    ? `<button class="back" data-act="home">${icon('back')} Bills</button>`
-    : `<div class="done-badge">${icon('check')}</div><h2 class="done-title">Bill ban gaya!</h2>`;
+    ? `<button class="back" data-act="home">${icon('back')} ${esc(t('tabBills'))}</button>`
+    : `<div class="done-badge">${icon('check')}</div><h2 class="done-title">${esc(t('billCreated'))}</h2>`;
   const qr = link
-    ? `<div class="qr">${qrSvg(link, { label: `UPI QR for ${rs(t.total)}` })}</div>
-       <div class="qr-info"><b>Scan karke pay karein</b><small>${esc(settings.upiId)}</small><span class="qr-amt">${rs(t.total)}</span><small>GPay · PhonePe · Paytm · BHIM</small></div>`
-    : `<div class="qr-empty">${icon('wallet')}<div><b>UPI QR ke liye UPI ID daalein</b><button class="link" data-act="settings">Settings kholein</button></div></div>`;
+    ? `<div class="qr">${qrSvg(link, { label: `UPI QR ${rs(tot.total)}` })}</div>
+       <div class="qr-info"><b>${esc(t('scanToPay'))}</b><small>${esc(settings.upiId)}</small><span class="qr-amt">${rs(tot.total)}</span><small>${esc(t('upiApps'))}</small></div>`
+    : `<div class="qr-empty">${icon('wallet')}<div><b>${esc(t('addUpi'))}</b><button class="link" data-act="settings">${esc(t('openSettings'))}</button></div></div>`;
   return `<section class="screen done">
     ${head}
     <div class="card inv-card">
       <div class="inv-top">
         <div><span class="eyebrow">${esc(inv.no)}</span><b class="inv-cust">${esc(inv.customer)}</b>
-          <small>${when(inv.date)} · ${esc(buyerState(inv, settings) || 'State set nahi')}</small></div>
-        <span class="tag ${t.inter ? 'igst' : ''}">${t.inter ? 'IGST' : 'CGST+SGST'}</span>
+          <small>${when(inv.date)} · ${esc(buyerState(inv, settings) || t('stateNotSet'))}</small></div>
+        <span class="tag ${tot.inter ? 'igst' : ''}">${tot.inter ? 'IGST' : 'CGST+SGST'}</span>
       </div>
-      <ul class="inv-lines">${t.lines.map((l) => `<li><span>${num(l.qty)} × ${esc(l.name)} <small>@ ${rs(l.rate)}</small></span><b>${rs(l.amount)}</b></li>`).join('')}</ul>
-      ${totalsHtml(t)}
+      <ul class="inv-lines">${tot.lines.map((l) => `<li><span>${num(l.qty)} × ${esc(l.name)} <small>@ ${rs(l.rate)}</small></span><b>${rs(l.amount)}</b></li>`).join('')}</ul>
+      ${totalsHtml(tot)}
     </div>
-    <button class="btn wa xl" data-act="share-wa">${icon('chat')} WhatsApp pe bhejein</button>
+    <button class="btn wa xl" data-act="share-wa">${icon('chat')} ${esc(t('shareWa'))}</button>
     <div class="btn-row">
-      <button class="btn ghost" data-act="pdf">${icon('download')} PDF Download</button>
-      ${link ? `<a class="btn ghost" href="${esc(link)}">${icon('wallet')} UPI app</a>` : ''}
+      <button class="btn ghost" data-act="pdf">${icon('download')} ${esc(t('downloadPdf'))}</button>
+      ${link ? `<a class="btn ghost" href="${esc(link)}">${icon('wallet')} ${esc(t('upiApp'))}</a>` : ''}
     </div>
     <div class="card qr-card">${qr}</div>
-    <button class="btn primary xl" data-act="new-bill">${icon('mic')} Naya bill bolein</button>
+    <button class="btn primary xl" data-act="new-bill">${icon('mic')} ${esc(t('newBill'))}</button>
   </section>`;
 }
 
 // --- overlays ---------------------------------------------------------------
 function listenSheet() {
   const L = state.listen;
-  const hint = {
-    order: 'Poora order boliye — customer, item, quantity, rate aur GST',
-    edit: 'Badlav boliye — “Quantity 60 kar do”, “Haan confirm”, “Wapas suno”',
-    stats: 'Sawaal poochiye — “Is hafte kitne pipe bike?”',
-  }[L.mode];
   const live = !L.error;
   return `<div class="overlay" role="dialog" aria-modal="true" aria-label="Voice input">
     <div class="listen">
       <div class="listen-top">
-        <span class="rec ${live ? 'on' : ''}">${live ? 'Sun raha hoon…' : 'Ruk gaya'}</span>
-        <button class="icon-btn" data-act="listen-cancel" aria-label="Band karein">${icon('x')}</button>
+        <span class="rec ${live ? 'on' : ''}">${esc(live ? t('micListening') : t('stopped'))}</span>
+        <button class="icon-btn" data-act="listen-cancel" aria-label="${esc(t('close'))}">${icon('x')}</button>
       </div>
-      <p class="listen-hint">${hint}</p>
+      <p class="listen-hint">${esc(t(`listenHint.${L.mode}`))}</p>
       <div class="live-box" aria-live="polite">
-        <span id="live-ph" class="ph" ${L.final || L.interim ? 'hidden' : ''}>${live ? 'Boliye…' : ''}</span>
+        <span id="live-ph" class="ph" ${L.final || L.interim ? 'hidden' : ''}>${live ? esc(t('speakNow')) : ''}</span>
         <span id="live-final">${esc(L.final)}</span><span id="live-interim" class="interim">${esc(L.interim)}</span>
       </div>
       ${L.error ? `<p class="listen-error">${icon('alert')} ${esc(L.error)}</p>` : ''}
       <div class="listen-mic">
-        <button class="mic big ${live ? 'live' : ''}" data-act="${live ? 'listen-stop' : 'listen-rerecord'}" aria-label="${live ? 'Bas, ho gaya' : 'Dobara bolein'}">${icon(live ? 'stop' : 'mic')}</button>
+        <button class="mic big ${live ? 'live' : ''}" data-act="${live ? 'listen-stop' : 'listen-rerecord'}" aria-label="${esc(live ? t('done') : t('rerecord'))}">${icon(live ? 'stop' : 'mic')}</button>
       </div>
       <div class="btn-row">
-        <button class="btn ghost" data-act="listen-rerecord">${icon('redo')} Re-record</button>
-        ${live ? `<button class="btn primary" data-act="listen-stop">${icon('check')} Bas, ho gaya</button>`
-    : `<button class="btn primary" data-act="type">${icon('keyboard')} Type karein</button>`}
+        <button class="btn ghost" data-act="listen-rerecord">${icon('redo')} ${esc(t('rerecord'))}</button>
+        ${live ? `<button class="btn primary" data-act="listen-stop">${icon('check')} ${esc(t('done'))}</button>`
+    : `<button class="btn primary" data-act="type">${icon('keyboard')} ${esc(t('typeInstead'))}</button>`}
       </div>
     </div>
   </div>`;
@@ -677,65 +673,77 @@ function openType(mode = listenMode()) {
   render();
 }
 
-function sheetWrap(title, body) {
-  return `<div class="sheet-wrap" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
-    <div class="sheet-backdrop" data-act="close-sheet"></div>
+function sheetWrap(title, body, { dismissable = true, cls = '' } = {}) {
+  return `<div class="sheet-wrap ${cls}" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-backdrop" ${dismissable ? 'data-act="close-sheet"' : ''}></div>
     <div class="sheet"><div class="grabber"></div><h3 id="sheet-title">${title}</h3>${body}</div>
   </div>`;
+}
+
+function langSheet() {
+  const first = state.sheet.first;
+  const current = settings.uiLang || 'en';
+  const buttons = LANGS.map(([code, native, english]) => `<button class="lang-btn ${code === current && !first ? 'on' : ''}" data-act="pick-lang" data-v="${code}" lang="${code}">
+      <b>${esc(native)}</b><small>${esc(english)}</small></button>`).join('');
+  const title = first ? 'Choose your language · अपनी भाषा चुनें' : esc(t('chooseLang'));
+  return sheetWrap(title, `<p class="muted">${esc(first ? 'You can change this later in Settings.' : t('chooseLangSub'))}</p>
+    <div class="lang-grid">${buttons}</div>`, { dismissable: !first, cls: first ? 'first-run' : '' });
 }
 
 function fieldSheet() {
   const { field, i } = state.sheet;
   const d = state.draft;
   const it = i != null ? d.items[i] : null;
-  const actions = `<div class="btn-row"><button class="btn ghost" data-act="close-sheet">Cancel</button><button class="btn go" data-act="qe-save">${icon('check')} Save</button></div>`;
+  const actions = `<div class="btn-row"><button class="btn ghost" data-act="close-sheet">${esc(t('cancel'))}</button><button class="btn primary" data-act="qe-save">${icon('check')} ${esc(t('save'))}</button></div>`;
   if (field === 'state') {
-    return sheetWrap('Customer ki state', `<select id="qe" class="big-input">${stateOptions(d.customerState || settings.homeState, 'Shop wali state')}</select>
-      <p class="muted">Shop: ${esc(settings.homeState || 'set nahi')}. Alag state → IGST, same state → CGST + SGST.</p>${actions}`);
+    return sheetWrap(esc(t('fieldTitle.state')), `<select id="qe" class="big-input">${stateOptions(d.customerState || settings.homeState, t('sameAsShop'))}</select>
+      <p class="muted">${esc(t('shopStateNote', settings.homeState || t('notSet')))}</p>${actions}`);
   }
+  const itemName = it?.name || t('item');
   const conf = {
-    customer: ['Customer ka naam', d.customer, 'text'],
-    name: ['Item ka naam', it?.name, 'text'],
-    qty: [`${esc(it?.name || 'Item')} — quantity`, it?.qty ?? '', 'num'],
-    rate: [`${esc(it?.name || 'Item')} — rate (₹ each)`, it?.rate ?? '', 'num'],
+    customer: [t('fieldTitle.customer'), d.customer, 'text'],
+    name: [t('fieldTitle.name'), it?.name, 'text'],
+    qty: [t('fieldTitle.qty', itemName), it?.qty ?? '', 'num'],
+    rate: [t('fieldTitle.rate', itemName), it?.rate ?? '', 'num'],
   }[field];
   const input = `<input id="qe" class="big-input" ${conf[2] === 'num' ? 'inputmode="decimal"' : 'autocomplete="off"'} enterkeyhint="done" value="${esc(conf[1])}">`;
-  const unit = field === 'qty' ? `<label class="fld"><span>Unit</span><select id="qe-unit">${unitOptions(it.unit)}</select></label>` : '';
-  return sheetWrap(conf[0], `${input}${unit}${actions}`);
+  const unit = field === 'qty' ? `<label class="fld"><span>${esc(t('unit'))}</span><select id="qe-unit">${unitOptions(it.unit)}</select></label>` : '';
+  return sheetWrap(esc(conf[0]), `${input}${unit}${actions}`);
 }
 
 function typeSheet() {
-  const mode = state.sheet.mode;
-  const title = { order: 'Order type karein', edit: 'Badlav type karein', stats: 'Sawaal type karein' }[mode];
-  return sheetWrap(title, `<textarea id="type-box" class="big-input" rows="3" placeholder="${esc(EXAMPLES[mode][0])}"></textarea>
-    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Cancel</button><button class="btn primary" data-act="type-go">${icon('check')} Samjho</button></div>
-    <p class="muted">Ya example tap karein (Hinglish ya हिंदी):</p>
-    <div class="chips wrap">${EXAMPLES[mode].map((x) => `<button class="chip" data-act="example" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>`);
+  const { mode } = state.sheet;
+  const examples = t(`examples.${mode}`);
+  return sheetWrap(esc(t(`typeTitle.${mode}`)), `<textarea id="type-box" class="big-input" rows="3" placeholder="${esc(examples[0])}"></textarea>
+    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">${esc(t('cancel'))}</button><button class="btn primary" data-act="type-go">${icon('check')} ${esc(t('go'))}</button></div>
+    <p class="muted">${esc(t('orExample'))}</p>
+    <div class="chips wrap">${examples.map((x) => `<button class="chip" data-act="example" data-text="${esc(x)}">${esc(x)}</button>`).join('')}</div>`);
 }
 
 function settingsSheet() {
   const s = settings;
-  return sheetWrap('Settings — ek baar bharein', `<div class="form">
-    <label class="fld"><span>Dukaan / firm ka naam</span><input id="s-name" value="${esc(s.shopName)}" placeholder="Mera Store" autocomplete="organization"></label>
-    <label class="fld req"><span>UPI ID <em>QR ke liye</em></span><input id="s-upi" value="${esc(s.upiId)}" placeholder="dukaan@okaxis" autocapitalize="off" autocomplete="off"></label>
-    <label class="fld req"><span>Aapki state (home state) <em>GST ke liye</em></span><select id="s-state">${stateOptions(s.homeState, 'State chunein')}</select></label>
-    <label class="fld"><span>GSTIN (optional)</span><input id="s-gstin" value="${esc(s.gstin)}" placeholder="27ABCDE1234F1Z5" maxlength="15" autocapitalize="characters"></label>
-    <label class="fld"><span>Pata / address (optional)</span><input id="s-addr" value="${esc(s.address)}" placeholder="Shop no, market, city"></label>
-    <label class="fld"><span>Phone (optional)</span><input id="s-phone" value="${esc(s.phone)}" inputmode="tel"></label>
-    <label class="fld"><span>Voice language</span><select id="s-lang">
-      <option value="hi-IN" ${s.lang === 'hi-IN' ? 'selected' : ''}>Hindi / Hinglish (hi-IN)</option>
-      <option value="en-IN" ${s.lang === 'en-IN' ? 'selected' : ''}>English India (en-IN)</option></select></label>
-    <label class="toggle"><input type="checkbox" id="s-speak" ${s.speak ? 'checked' : ''}><span>Bol kar confirm sunayein (read-back)</span></label>
+  return sheetWrap(esc(t('settingsTitle')), `<div class="form">
+    <label class="fld"><span>${esc(t('appLanguage'))}</span><select id="s-lang">${LANGS.map(([code, native, english]) => `<option value="${code}" ${code === (s.uiLang || 'en') ? 'selected' : ''}>${esc(native)} — ${esc(english)}</option>`).join('')}</select></label>
+    <label class="fld"><span>${esc(t('shopName'))}</span><input id="s-name" value="${esc(s.shopName)}" placeholder="Mera Store" autocomplete="organization"></label>
+    <label class="fld req"><span>${esc(t('upiId'))} <em>${esc(t('forQr'))}</em></span><input id="s-upi" value="${esc(s.upiId)}" placeholder="shopname@okaxis" autocapitalize="off" autocomplete="off"></label>
+    <label class="fld req"><span>${esc(t('homeState'))} <em>${esc(t('forGst'))}</em></span><select id="s-state">${stateOptions(s.homeState, t('chooseState'))}</select></label>
+    <label class="fld"><span>${esc(t('gstin'))}</span><input id="s-gstin" value="${esc(s.gstin)}" placeholder="27ABCDE1234F1Z5" maxlength="15" autocapitalize="characters"></label>
+    <label class="fld"><span>${esc(t('address'))}</span><input id="s-addr" value="${esc(s.address)}" placeholder="${esc(t('addressPh'))}"></label>
+    <label class="fld"><span>${esc(t('phone'))}</span><input id="s-phone" value="${esc(s.phone)}" inputmode="tel"></label>
+    <label class="toggle"><input type="checkbox" id="s-speak" ${s.speak ? 'checked' : ''}><span>${esc(t('readBack'))}</span></label>
     <p id="s-error" class="form-error" role="alert"></p>
-    <button class="btn go xl" data-act="settings-save">${icon('check')} Save</button>
-    <button class="link danger" data-act="reset-demo">Naye bills hatao (demo reset)</button>
+    <button class="btn primary xl" data-act="settings-save">${icon('check')} ${esc(t('save'))}</button>
+    <button class="link danger" data-act="reset-demo">${esc(t('resetDemo'))}</button>
   </div>`);
 }
 
 function sheet() {
-  if (state.sheet.type === 'settings') return settingsSheet();
-  if (state.sheet.type === 'type') return typeSheet();
-  return fieldSheet();
+  switch (state.sheet.type) {
+    case 'lang': return langSheet();
+    case 'settings': return settingsSheet();
+    case 'type': return typeSheet();
+    default: return fieldSheet();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -777,26 +785,37 @@ function saveQuickEdit() {
   refreshDraft();
 }
 
+function chooseLanguage(code) {
+  settings = { ...settings, uiLang: code };
+  saveSettings(settings);
+  setLang(code);
+  state.statsQA = [];
+  if (state.say && state.draft) state.say = null;
+  state.sheet = null;
+  render();
+}
+
 function saveSettingsForm() {
   const v = (id) => document.getElementById(id)?.value ?? '';
   const upi = v('s-upi').trim();
   const err = document.getElementById('s-error');
-  if (upi && !isValidUpi(upi)) { err.textContent = 'UPI ID sahi nahi lag raha — jaise: dukaan@okaxis'; return; }
+  if (upi && !isValidUpi(upi)) { err.textContent = t('badUpi'); return; }
   settings = {
     ...settings,
+    uiLang: v('s-lang') || settings.uiLang || 'en',
     shopName: v('s-name').trim(),
     upiId: upi,
     homeState: v('s-state'),
     gstin: v('s-gstin').trim().toUpperCase(),
     address: v('s-addr').trim(),
     phone: v('s-phone').trim(),
-    lang: v('s-lang') || 'hi-IN',
     speak: document.getElementById('s-speak').checked,
   };
   saveSettings(settings);
+  setLang(settings.uiLang);
   if (state.draft && !state.draft.customerState) state.draft.customerState = settings.homeState;
   state.sheet = null;
-  toast('Settings save ho gayi ✓');
+  toast(t('savedToast'));
   render();
 }
 
@@ -806,15 +825,17 @@ const ACTIONS = {
   mic: () => (listener.active ? listener.stop() : startListening()),
   tab: (el) => { state.tab = el.dataset.v; state.view = 'home'; render(); },
   settings: () => { state.sheet = { type: 'settings' }; render(); },
-  type: () => { state.listen && listener.abort(); state.listen = null; openType(); },
-  'close-sheet': () => { state.sheet = null; render(); },
-  'listen-stop': () => (listener.active ? listener.stop() : (state.listen = null, render())),
+  lang: () => { state.sheet = { type: 'lang' }; render(); },
+  'pick-lang': (el) => chooseLanguage(el.dataset.v),
+  type: () => { if (state.listen) listener.abort(); state.listen = null; openType(); },
+  'close-sheet': () => { if (state.sheet?.first) return; state.sheet = null; render(); },
+  'listen-stop': () => { if (listener.active) listener.stop(); else { state.listen = null; render(); } },
   'listen-cancel': () => { listener.abort(); state.listen = null; render(); },
   'listen-rerecord': () => { const m = state.listen?.mode; listener.abort(); startListening(m || listenMode()); },
   rerecord: () => { discardDraft(); startListening('order'); },
   discard: () => { discardDraft(); stopSpeaking(); render(); },
   resume: () => { state.view = 'confirm'; render(); },
-  replay: () => state.say && speak(state.say.roman, state.say.hindi),
+  replay: () => state.say && say(state.say),
   field: (el) => { state.sheet = { type: 'field', field: el.dataset.field, i: el.dataset.i != null ? +el.dataset.i : null }; render(); },
   'qe-save': saveQuickEdit,
   gst: (el) => { state.draft.gstRate = Number(el.dataset.v); refreshDraft(); },
@@ -850,10 +871,10 @@ const ACTIONS = {
   },
   'settings-save': saveSettingsForm,
   'reset-demo': () => {
-    if (!window.confirm('Aapke banaye saare bills hata dein? (Mock bills rahenge)')) return;
+    if (!window.confirm(t('resetConfirm'))) return;
     resetDemo();
     state.sheet = null;
-    toast('Demo reset ho gaya');
+    toast(t('resetToast'));
     render();
   },
 };

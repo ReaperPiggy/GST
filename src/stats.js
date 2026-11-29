@@ -1,4 +1,4 @@
-// stats.js — weekly store summary and short Hinglish answers to voice questions.
+// stats.js — weekly store summary and answers to spoken stats questions.
 
 import { round2, inr, num } from './gst.js';
 import { invoiceTotals, startOfDay } from './store.js';
@@ -39,8 +39,6 @@ export function summarize(invoices, settings, range = 'week', now = new Date()) 
   return { range, revenue: round2(revenue), items: round2(items), bills: list.length, top };
 }
 
-const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 /** Revenue per day for the last `days` days (oldest first). */
 export function dailySeries(invoices, settings, now = new Date(), days = 7) {
   const today = startOfDay(now);
@@ -51,7 +49,6 @@ export function dailySeries(invoices, settings, now = new Date(), days = 7) {
     const list = invoices.filter((inv) => { const d = new Date(inv.date); return d >= from && d < to; });
     out.push({
       date: from,
-      label: i === 0 ? 'Aaj' : DAY[from.getDay()],
       revenue: round2(list.reduce((s, inv) => s + invoiceTotals(inv, settings).total, 0)),
       bills: list.length,
       today: i === 0,
@@ -60,58 +57,56 @@ export function dailySeries(invoices, settings, now = new Date(), days = 7) {
   return out;
 }
 
-const RANGE_RO = { today: 'Aaj', yesterday: 'Kal', week: 'Is hafte', month: 'Is mahine' };
-const RANGE_HI = { today: 'आज', yesterday: 'कल', week: 'इस हफ्ते', month: 'इस महीने' };
 const KNOWN_ITEMS = new Set([...Object.keys(HSN), ...Object.values(ITEM_ALIASES).map((v) => v.toLowerCase())]);
 
-/** "Is hafte kitne pipe bike?" → { roman, hindi } */
-export function answerQuestion(text, invoices, settings, now = new Date()) {
-  const q = parseStatsQuery(text);
+/**
+ * Structured answer to a stats question ("Is hafte kitne pipe bike?",
+ * "இந்த வாரம் எத்தனை பைப் விற்றது?"). The UI words it in the chosen language.
+ * kind: 'item' | 'none' | 'empty' | 'top' | 'bills' | 'sales'
+ */
+export function statsAnswerData(text, invoices, settings, now = new Date(), lang = '') {
+  const q = parseStatsQuery(text, lang);
   const s = summarize(invoices, settings, q.range, now);
-  const R = RANGE_RO[q.range];
-  const H = RANGE_HI[q.range];
-  const sale = inr(s.revenue);
-
+  const base = { range: q.range, sale: inr(s.revenue), items: num(s.items), bills: s.bills };
   const asked = q.candidates.filter((c) => c.length > 1);
   const match = s.top.filter((e) => {
     const parts = e.name.toLowerCase().split(/\s+/);
     return asked.some((c) => parts.includes(c) || e.name.toLowerCase() === c);
   });
   if (match.length) {
-    const qty = num(match.reduce((a, e) => a + e.qty, 0));
     const label = match.length === 1 ? match[0].name.toLowerCase() : asked.find((c) => match.some((e) => e.name.toLowerCase().includes(c)));
-    return {
-      roman: `${R} total ${qty} ${label} aur ${num(s.items)} items bike hain, total sale ${sale} rupaye.`,
-      hindi: `${H} कुल ${qty} ${label} और ${num(s.items)} आइटम बिके हैं, कुल सेल ${sale} रुपये।`,
-    };
+    return { ...base, kind: 'item', qty: num(match.reduce((a, e) => a + e.qty, 0)), label };
   }
   const unknown = asked.find((c) => KNOWN_ITEMS.has(c));
-  if (unknown && !q.top) {
-    return {
-      roman: `${R} ${unknown} ki koi sale nahi hui. Total sale ${sale} rupaye.`,
-      hindi: `${H} ${unknown} की कोई सेल नहीं हुई। कुल सेल ${sale} रुपये।`,
-    };
-  }
-  if (!s.bills) {
-    return { roman: `${R} abhi tak koi bill nahi bana.`, hindi: `${H} अभी तक कोई बिल नहीं बना।` };
-  }
+  if (unknown && !q.top) return { ...base, kind: 'none', label: unknown };
+  if (!s.bills) return { ...base, kind: 'empty' };
   if (q.top && s.top.length) {
     const [a, b] = s.top;
-    const next = b ? ` Uske baad ${b.name}, ${num(b.qty)}.` : '';
-    const nextHi = b ? ` उसके बाद ${b.name}, ${num(b.qty)}।` : '';
-    return {
-      roman: `${R} sabse zyada ${a.name} bika — ${num(a.qty)} ${a.unit}.${next}`,
-      hindi: `${H} सबसे ज़्यादा ${a.name} बिका, ${num(a.qty)}।${nextHi}`,
-    };
+    return { ...base, kind: 'top', a: a.name, aq: num(a.qty), unit: a.unit, b: b?.name || '', bq: b ? num(b.qty) : '' };
   }
-  if (q.bills) {
-    return {
-      roman: `${R} ${s.bills} bill bane, total sale ${sale} rupaye.`,
-      hindi: `${H} ${s.bills} बिल बने, कुल सेल ${sale} रुपये।`,
-    };
+  return { ...base, kind: q.bills ? 'bills' : 'sales' };
+}
+
+/** Words a stats answer with a locale's `ans` templates: tt = (key, ...args) => string. */
+export function wordAnswer(d, tt) {
+  const R = tt(`ans.range.${d.range}`);
+  switch (d.kind) {
+    case 'item': return tt('ans.item', R, d.qty, d.label, d.items, d.sale);
+    case 'none': return tt('ans.none', R, d.label, d.sale);
+    case 'empty': return tt('ans.empty', R);
+    case 'top': return tt('ans.top', R, d.a, d.aq, d.unit, d.b, d.bq);
+    case 'bills': return tt('ans.bills', R, d.bills, d.sale);
+    default: return tt('ans.sales', R, d.sale, d.bills, d.items);
   }
-  return {
-    roman: `${R} total sale ${sale} rupaye — ${s.bills} bill, ${num(s.items)} items.`,
-    hindi: `${H} कुल सेल ${sale} रुपये, ${s.bills} बिल, ${num(s.items)} आइटम।`,
-  };
+}
+
+const ROMAN = {
+  range: { today: 'Aaj', yesterday: 'Kal', week: 'Is hafte', month: 'Is mahine' },
+  item: (R, q, l, i, s) => `${R} total ${q} ${l} aur ${i} items bike hain, total sale ${s} rupaye.`,
+};
+
+/** Hinglish (Roman) wording — matches the brief's example answer. */
+export function hinglishAnswer(d) {
+  if (d.kind === 'item') return ROMAN.item(ROMAN.range[d.range], d.qty, d.label, d.items, d.sale);
+  return '';
 }

@@ -6,6 +6,8 @@
 // transliteration as a fallback), so the rest of the parser only deals with
 // Roman Hinglish.
 
+import { devKey } from './script.js';
+
 const nfc = (s) => s.normalize('NFC');
 const words = (s) => s.trim().split(/\s+/);
 
@@ -141,7 +143,7 @@ export const FILLERS = new Set(words(`
   kardo kardena lagado banado likhdo rakhdo badaldo daldo total jodo jod add a an of to is are sab sabhi
   lo lijiye likho likh hisaab hisab with only sirf bas aaj abhi hello hi uh um hmm acha accha achha
   matlab yaani yani diya chahiye chaiye denge bhejo bhej liye lie badal badlo change ye yeh isko usko
-  de den dein kal hua hui hue
+  de den dein kal hua hui hue from was were many this that
 `));
 
 // Words that suggest a leading phrase is a business / customer name.
@@ -183,6 +185,8 @@ export const PHRASES = [
   ['wapas suno', '__rerecord'], ['vapas suno', '__rerecord'], ['dobara suno', '__rerecord'],
   ['phir se', '__rerecord'], ['fir se', '__rerecord'], ['re record', '__rerecord'], ['wapas', '__rerecord'],
   ['vapas', '__rerecord'], ['dobara', '__rerecord'], ['dubara', '__rerecord'], ['rerecord', '__rerecord'],
+  ['start over', '__rerecord'], ['start again', '__rerecord'], ['record again', '__rerecord'],
+  ['say again', '__rerecord'], ['try again', '__rerecord'], ['listen again', '__rerecord'],
   // inter-state supply hints
   ['inter state', '__inter'], ['interstate', '__inter'], ['out of state', '__inter'], ['bahar ka', '__inter'],
   ['bahar ke', '__inter'], ['dusre state', '__inter'], ['dusre rajya', '__inter'], ['other state', '__inter'],
@@ -302,6 +306,66 @@ for (const pair of words(DEV_TABLE)) {
 }
 
 // ---------------------------------------------------------------------------
+// Regional billing words, written in each language's own script. They are
+// mapped onto Devanagari (script.js) and added to the same dictionary, so the
+// parser understands e.g. Tamil "ரூபாய்" or Gujarati "રૂપિયા" as rupees.
+// An empty value means "ignore this word" (e.g. Bengali counters টা/টি).
+const REGIONAL = {
+  bn: `টাকা:rupaye রুপি:rupaye জিএসটি:gst প্রতিটি:each প্রতিটা:each আর:aur এবং:aur পরিমাণ:quantity দাম:rate
+    হ্যাঁ:haan ঠিক:theek বাতিল:cancel আবার:wapas ক্রেতা:customer নাম:naam কত:kitne কতগুলো:kitne সপ্তাহে:hafte
+    সপ্তাহ:hafte বিক্রি:sale আজ:aaj সবচেয়ে:sabse বেশি:zyada হল:hua এই:this টা: টি: খানা: কেজি:kilo বস্তা:bori
+    চিনি:cheeni পাইপ:pipe ট্রেডার্স:traders হার্ডওয়্যার:hardware শতাংশ:percent`,
+  mr: `आणि:aur प्रत्येकी:each किती:kitne विकले:bike विक्री:sale आठवड्यात:hafte आठवडा:hafte दर:rate हो:haan
+    पुन्हा:wapas नाव:naam या:this झाली:hui साखर:sugar टक्के:percent सर्वात:sabse जास्त:zyada`,
+  gu: `રૂપિયા:rupaye જીએસટી:gst દરેક:each અને:aur જથ્થો:quantity ભાવ:rate હા:haan બરાબર:theek રદ:cancel
+    ફરીથી:wapas ગ્રાહક:customer નામ:naam કેટલા:kitne કેટલી:kitni કેટલું:kitna વેચાયા:bike વેચાણ:sale આજે:aaj
+    અઠવાડિયે:hafte સૌથી:sabse વધુ:zyada આ:this થયું:hua ખાંડ:sugar પાઇપ:pipe ટ્રેડર્સ:traders કિલો:kilo ટકા:percent`,
+  pa: `ਰੁਪਏ:rupaye ਜੀਐਸਟੀ:gst ਹਰੇਕ:each ਅਤੇ:aur ਨੂੰ:ko ਮਾਤਰਾ:quantity ਰੇਟ:rate ਹਾਂ:haan ਠੀਕ:theek ਰੱਦ:cancel
+    ਦੁਬਾਰਾ:wapas ਗਾਹਕ:customer ਨਾਮ:naam ਕਿੰਨੇ:kitne ਕਿੰਨੀ:kitni ਕਿੰਨਾ:kitna ਵਿਕੇ:bike ਵਿਕਰੀ:sale ਅੱਜ:aaj
+    ਹਫ਼ਤੇ:hafte ਇਸ:is ਦੀ:ki ਹੋਈ:hui ਸਭ:sabse ਵੱਧ:zyada ਖੰਡ:sugar ਪਾਈਪ:pipe ਟ੍ਰੇਡਰਜ਼:traders ਟਰੇਡਰਜ਼:traders
+    ਸ਼ਰਮਾ:sharma ਕਿਲੋ:kilo ਪ੍ਰਤੀਸ਼ਤ:percent`,
+  ta: `ரூபாய்:rupaye ரூ:rs ஜிஎஸ்டி:gst ஒவ்வொன்றும்:each ஒன்றுக்கு:each தலா:each மற்றும்:aur அளவு:quantity
+    விலை:rate சரி:haan ஆமாம்:haan ரத்து:cancel மீண்டும்:wapas வாடிக்கையாளர்:customer பெயர்:naam எத்தனை:kitne
+    எவ்வளவு:kitna விற்றது:bike விற்பனை:sale இன்று:aaj வாரம்:hafte இந்த:this அதிகம்:zyada கிலோ:kilo
+    சர்க்கரை:sugar பைப்:pipe டிரேடர்ஸ்:traders ஷர்மா:sharma சதவீதம்:percent`,
+  te: `రూపాయలు:rupaye రూపాయి:rupaye జీఎస్టీ:gst ఒక్కొక్కటి:each మరియు:aur పరిమాణం:quantity ధర:rate సరే:haan
+    అవును:haan రద్దు:cancel మళ్ళీ:wapas కస్టమర్:customer పేరు:naam ఎన్ని:kitne ఎంత:kitna అమ్ముడయ్యాయి:bike
+    అమ్మకాలు:sale ఈరోజు:aaj వారం:hafte ఈ:this ఎక్కువ:zyada కిలో:kilo చక్కెర:sugar పైపులు:pipe పైపు:pipe
+    ట్రేడర్స్:traders శర్మ:sharma శాతం:percent`,
+  kn: `ರೂಪಾಯಿ:rupaye ಜಿಎಸ್‌ಟಿ:gst ಪ್ರತಿ:each ಮತ್ತು:aur ಪ್ರಮಾಣ:quantity ಬೆಲೆ:rate ಸರಿ:haan ಹೌದು:haan ರದ್ದು:cancel
+    ಮತ್ತೆ:wapas ಗ್ರಾಹಕ:customer ಹೆಸರು:naam ಎಷ್ಟು:kitne ಮಾರಾಟವಾಯಿತು:bike ಮಾರಾಟ:sale ಇಂದು:aaj ವಾರ:hafte ಈ:this
+    ಹೆಚ್ಚು:zyada ಕಿಲೋ:kilo ಸಕ್ಕರೆ:sugar ಪೈಪ್:pipe ಟ್ರೇಡರ್ಸ್:traders ಶರ್ಮಾ:sharma ಶೇಕಡಾ:percent`,
+  ml: `രൂപ:rupaye ജിഎസ്ടി:gst ഓരോന്നിനും:each പിന്നെ:aur എണ്ണം:quantity വില:rate ശരി:haan അതെ:haan
+    റദ്ദാക്കുക:cancel വേണ്ട:cancel വീണ്ടും:wapas പേര്:naam എത്ര:kitne വിറ്റു:bike വിൽപ്പന:sale ഇന്ന്:aaj
+    ആഴ്ച:hafte ഈ:this ഏറ്റവും:sabse കിലോ:kilo പഞ്ചസാര:sugar പൈപ്പ്:pipe ട്രേഡേഴ്സ്:traders ശർമ്മ:sharma
+    ശതമാനം:percent`,
+  or: `ଟଙ୍କା:rupaye ଜିଏସଟି:gst ପ୍ରତି:each ଏବଂ:aur ଆଉ:aur ପରିମାଣ:quantity ଦର:rate ହଁ:haan ଠିକ୍:theek ବାତିଲ୍:cancel
+    ବାତିଲ:cancel ପୁଣି:wapas ଗ୍ରାହକ:customer ନାମ:naam କେତେ:kitne ବିକ୍ରି:sale ଆଜି:aaj ସପ୍ତାହରେ:hafte ସପ୍ତାହ:hafte
+    ଏହି:this ହେଲା:hua ସବୁଠାରୁ:sabse କିଲୋ:kilo ଚିନି:cheeni ପାଇପ:pipe ଟ୍ରେଡର୍ସ:traders ଶର୍ମା:sharma ପ୍ରତିଶତ:percent`,
+};
+for (const list of Object.values(REGIONAL)) {
+  for (const pair of words(list)) {
+    const i = pair.lastIndexOf(':');
+    const key = devKey(pair.slice(0, i));
+    if (!DEV_WORDS.has(key)) DEV_WORDS.set(key, pair.slice(i + 1));
+  }
+}
+
+// Case endings that mean "to / for" (the customer marker) in agglutinative
+// languages, in their Devanagari-mapped form: Tamil "டிரேடர்ஸுக்கு" → "…ुक्कु".
+// Only stripped from the word right before a number.
+export const SUFFIXES = {
+  bn: ['के'],
+  mr: ['ला', 'ना'],
+  gu: ['ने'],
+  ta: ['ुक्कु', 'क्कु', 'कु'],
+  te: ['कि', 'कु'],
+  kn: ['क्कॆ', 'गॆ'],
+  ml: ['िन्', 'क्क्', 'न्'],
+  or: ['ङ्कु', 'कु'],
+};
+
+// ---------------------------------------------------------------------------
 // Item display names. Hinglish item words → clean invoice names.
 export const ITEM_ALIASES = {
   pipe: 'Pipe', paip: 'Pipe', paaip: 'Pipe', pvc: 'PVC', cpvc: 'CPVC', upvc: 'UPVC', gi: 'GI',
@@ -315,6 +379,9 @@ export const ITEM_ALIASES = {
   maida: 'Maida', biscuit: 'Biscuit', biskut: 'Biscuit', chai: 'Tea', tea: 'Tea', gud: 'Jaggery',
   besan: 'Besan', suji: 'Suji', sooji: 'Suji', keel: 'Nail', nail: 'Nail', pech: 'Screw', screw: 'Screw',
   nut: 'Nut', bolt: 'Bolt', pankha: 'Fan', doodh: 'Milk', ande: 'Eggs', kaju: 'Kaju', badam: 'Badam',
+  // regional spellings (after transliteration)
+  paeep: 'Pipe', paipu: 'Pipe', paipp: 'Pipe', sakhar: 'Sugar', khand: 'Sugar', charkkarai: 'Sugar',
+  chakker: 'Sugar', sakkare: 'Sugar', panchasar: 'Sugar', siment: 'Cement', simend: 'Cement',
 };
 
 // HSN codes for common items (looked up by the last word of the item name).

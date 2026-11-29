@@ -138,12 +138,12 @@ export function buildInvoicePdf(inv, settings) {
   doc.text('Authorised Signatory', R, sy + 42, { size: 9, color: MUTED, align: 'right' });
   doc.line(L, doc.H - 52, R, doc.H - 52, { color: LINE });
   doc.text('This is a computer-generated invoice.', L, doc.H - 36, { size: 8, color: MUTED });
-  doc.text('Made with BolBill - bolo aur bill banao', R, doc.H - 36, { size: 8, color: MUTED, align: 'right' });
+  doc.text('Made with BolBill', R, doc.H - 36, { size: 8, color: MUTED, align: 'right' });
   return doc.toBlob();
 }
 
-/** WhatsApp-ready text summary of a bill. */
-export function shareText(inv, settings) {
+/** WhatsApp-ready text summary of a bill, in the app language ('en' | 'hi'). */
+export function shareText(inv, settings, lang = 'en') {
   const t = invoiceTotals(inv, settings);
   const lines = [
     `*Tax Invoice ${inv.no}*`,
@@ -155,7 +155,8 @@ export function shareText(inv, settings) {
     t.inter ? `IGST ${num(t.rate)}%: ₹${inr(t.igst)}` : `CGST ${num(t.rate / 2)}%: ₹${inr(t.cgst)} | SGST ${num(t.rate / 2)}%: ₹${inr(t.sgst)}`,
     `*Total: ₹${inr(t.total)}*`,
   ];
-  if (isValidUpi(settings.upiId)) lines.push('', `UPI se pay karein: ${settings.upiId.trim()}`);
-  lines.push('', 'Dhanyavaad! 🙏');
+  const hi = lang === 'hi';
+  if (isValidUpi(settings.upiId)) lines.push('', `${hi ? 'UPI से भुगतान करें' : 'Pay by UPI'}: ${settings.upiId.trim()}`);
+  lines.push('', hi ? 'धन्यवाद! 🙏' : 'Thank you! 🙏');
   return lines.join('\n');
 }

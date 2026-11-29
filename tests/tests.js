@@ -4,9 +4,12 @@ import { parseOrder, interpretCommand, isStatsQuestion } from '../src/parser.js'
 import { translit } from '../src/nlp.js';
 import { computeTotals, amountInWords, inr, upiLink } from '../src/gst.js';
 import { mockInvoices } from '../src/store.js';
-import { summarize, answerQuestion } from '../src/stats.js';
+import { summarize, statsAnswerData, wordAnswer, hinglishAnswer } from '../src/stats.js';
 import { encodeQR } from '../src/qr.js';
 import { buildInvoicePdf } from '../src/invoice.js';
+import { pickVoice } from '../src/voice.js';
+import { LOCALES } from '../src/locales.js';
+import { tIn, LANG_CODES } from '../src/i18n.js';
 
 const results = [];
 function test(name, fn) {
@@ -180,9 +183,75 @@ test('Mock week before the demo bill', () => {
   const s = summarize(mockInvoices(now), settings, 'week', now);
   eq([s.bills, s.items, s.revenue], [8, 270, 47160]);
 });
-test('"Is hafte kitne pipe bike?" after the demo bill', () => {
-  const a = answerQuestion('Is hafte kitne pipe bike?', [demo, ...mockInvoices(now)], settings, now);
-  eq(a.roman, 'Is hafte total 140 pipe aur 320 items bike hain, total sale 68,400 rupaye.');
+const week = () => [demo, ...mockInvoices(now)];
+test('"Is hafte kitne pipe bike?" after the demo bill (brief wording)', () => {
+  const d = statsAnswerData('Is hafte kitne pipe bike?', week(), settings, now);
+  eq(hinglishAnswer(d), 'Is hafte total 140 pipe aur 320 items bike hain, total sale 68,400 rupaye.');
+});
+test('Stats answer worded in English and Hindi', () => {
+  const d = statsAnswerData('How many pipes sold this week?', week(), settings, now, 'en');
+  eq(wordAnswer(d, (k, ...a) => tIn('en', k, ...a)), 'This week, 140 pipe and 320 items in total were sold. Total sales: 68,400 rupees.');
+  const h = statsAnswerData('इस हफ़्ते कितने पाइप बिके?', week(), settings, now, 'hi');
+  eq(wordAnswer(h, (k, ...a) => tIn('hi', k, ...a)), 'इस हफ़्ते कुल 140 pipe और 320 आइटम बिके हैं, कुल बिक्री 68,400 रुपये।');
+});
+
+// --- female voice per language ------------------------------------------------------------
+const V = (name, lang, localService = true) => ({ name, lang, localService, voiceURI: name });
+test('Hindi: female natural voice beats male / robotic voices', () => {
+  const list = [V('Microsoft Hemant - Hindi (India)', 'hi-IN'), V('Microsoft Madhur Online (Natural) - Hindi (India)', 'hi-IN', false),
+    V('Microsoft Kalpana - Hindi (India)', 'hi-IN'), V('Microsoft Swara Online (Natural) - Hindi (India)', 'hi-IN', false)];
+  eq(pickVoice(list, 'hi').name, 'Microsoft Swara Online (Natural) - Hindi (India)');
+  eq(pickVoice([V('Microsoft Hemant - Hindi (India)', 'hi-IN'), V('Google हिन्दी', 'hi-IN', false)], 'hi').name, 'Google हिन्दी');
+});
+test('Each language gets its own female voice; none → null', () => {
+  const list = [V('Microsoft Valluvar Online (Natural) - Tamil (India)', 'ta-IN', false), V('Microsoft Pallavi Online (Natural) - Tamil (India)', 'ta-IN', false),
+    V('Microsoft Prabhat Online (Natural) - English (India)', 'en-IN', false), V('Microsoft Neerja Online (Natural) - English (India)', 'en-IN', false),
+    V('Google UK English Male', 'en-GB', false)];
+  eq(pickVoice(list, 'ta').name, 'Microsoft Pallavi Online (Natural) - Tamil (India)');
+  eq(pickVoice(list, 'en').name, 'Microsoft Neerja Online (Natural) - English (India)');
+  eq(pickVoice(list, 'kn'), null);
+});
+
+// --- 11 languages -----------------------------------------------------------------------------
+function flatKeys(obj, prefix = '') {
+  return Object.entries(obj).flatMap(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? flatKeys(v, `${prefix}${k}.`) : [`${prefix}${k}`]));
+}
+test('Every language has every UI string', () => {
+  const master = flatKeys(LOCALES.en);
+  const missing = LANG_CODES.flatMap((code) => master.filter((k) => k.split('.').reduce((o, p) => o?.[p], LOCALES[code]) == null).map((k) => `${code}:${k}`));
+  // brand / acronym strings ("UPI ID", "GPay · PhonePe…") are the same in every language
+  eq(missing.filter((k) => !/examples\.order\.[23]|examples\.(edit|stats)\.[4-6]|:upiApps|:upiId/.test(k)), []);
+});
+for (const code of LANG_CODES) {
+  const ex = LOCALES[code].examples;
+  test(`${code}: example order → Sharma Traders, 50 Pipe × 360, 18% GST`, () => {
+    if (code === 'en') return;
+    const o = parseOrder(ex.order[0], code);
+    eq([o.customer, item(o), o.gstRate], ['Sharma Traders', { name: 'Pipe', qty: 50, rate: 360 }, 18]);
+  });
+  test(`${code}: edits, confirm, start over, stats question`, () => {
+    eq(interpretCommand(ex.edit[0], draft, null, code).patch.items, [{ index: 0, qty: 60 }], ex.edit[0]);
+    eq(interpretCommand(ex.edit[1], draft, null, code).patch.gstRate, 12, ex.edit[1]);
+    const yes = ex.edit.find((e) => interpretCommand(e, draft, null, code).action === 'confirm');
+    const again = ex.edit.find((e) => interpretCommand(e, draft, null, code).action === 'rerecord');
+    eq([!!yes, !!again], [true, true], 'confirm / start-over phrases');
+    eq(isStatsQuestion(ex.stats[0], code), true, ex.stats[0]);
+    const d = statsAnswerData(ex.stats[0], week(), settings, now, code);
+    eq([d.kind, d.qty], ['item', '140'], ex.stats[0]);
+  });
+}
+test('Regional orders without GST ask for it (amber follow-up)', () => {
+  for (const code of ['bn', 'mr', 'gu', 'pa', 'ta', 'te', 'kn', 'ml', 'or']) {
+    const o = parseOrder(LOCALES[code].examples.order[1], code);
+    eq([o.customer, item(o), o.gstRate], ['Sharma Traders', { name: 'Sugar', qty: 10, rate: 48 }, null], code);
+  }
+});
+test('English examples', () => {
+  const ex = LOCALES.en.examples.order.map((s) => parseOrder(s, 'en'));
+  eq([ex[0].customer, item(ex[0]), ex[0].gstRate], ['Sharma Traders', { name: 'Pipe', qty: 50, rate: 360 }, 18]);
+  eq([ex[1].customer, item(ex[1], 1), ex[1].items[0].unit], ['Gupta Hardware', { name: 'Elbow', qty: 50, rate: 25 }, 'bag']);
+  eq([ex[2].customer, ex[2].customerState], ['Patel Brothers', 'Gujarat']);
+  eq([ex[3].customer, item(ex[3]), ex[3].gstRate], ['Verma Kirana', { name: 'Sugar', qty: 10, rate: 48 }, null]);
 });
 
 // --- transliteration, QR, PDF -----------------------------------------------------------

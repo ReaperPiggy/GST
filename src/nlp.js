@@ -4,8 +4,9 @@
 //     → [w:sharma] [w:traders] [KO] [num:50] [w:pipe] [sep] [num:350] [RS] [EACH] [sep] [num:18] [PCT] [GST]
 
 import {
-  NUM_WORDS, MULTIPLIERS, FRACTIONS, KEYWORDS, UNITS, SIZE_WORDS, FILLERS, DEV_WORDS, PHRASES,
+  NUM_WORDS, MULTIPLIERS, FRACTIONS, KEYWORDS, UNITS, SIZE_WORDS, FILLERS, DEV_WORDS, PHRASES, SUFFIXES,
 } from './lexicon.js';
+import { toDevanagari, stripVirama } from './script.js';
 
 const DEVANAGARI = /[ऀ-ॿ]/;
 
@@ -17,15 +18,18 @@ const CONS = {
   'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
   'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
   'ष': 'sh', 'स': 's', 'ह': 'h', 'ळ': 'l',
+  // letters that come from Tamil / Malayalam via script.js
+  'ऩ': 'n', 'ऱ': 'r', 'ऴ': 'l',
 };
 const NUKTA_CONS = { 'क': 'q', 'ख': 'kh', 'ग': 'g', 'ज': 'z', 'ड': 'r', 'ढ': 'rh', 'फ': 'f', 'य': 'y' };
 const VOWELS = {
   'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o',
-  'औ': 'au', 'ऑ': 'o', 'ऍ': 'e',
+  'औ': 'au', 'ऑ': 'o', 'ऍ': 'e', 'ऎ': 'e', 'ऒ': 'o',
 };
 const MATRAS = {
   'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri',
   'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ॉ': 'o', 'ॅ': 'e',
+  'ॆ': 'e', 'ॊ': 'o', // short e / o (South Indian scripts)
 };
 const VIRAMA = '्';
 const NUKTA = '़';
@@ -78,13 +82,16 @@ export function translit(word) {
     if (u.nasal) out += /^[pbm]/.test(units[i + 1]?.c || '') ? 'm' : 'n';
     if (u.h) out += 'h';
   });
-  return out.replace(/ee$/, 'i').replace(/oo$/, 'u');
+  return out.replace(/ee$/, 'i').replace(/oo$/, 'u').replace(/[^\x20-\x7E]/g, '');
 }
 
+const lookup = (w) => DEV_WORDS.get(w) ?? DEV_WORDS.get(stripVirama(w));
+
 // ---------------------------------------------------------------------------
-// Step 1: raw text → lower-case Roman words.
-function toWords(text) {
-  let s = String(text || '').normalize('NFC').replace(/[​-‍﻿]/g, '');
+// Step 1: raw text → lower-case Roman words. `lang` enables that language's
+// case-ending handling ("ஷர்மா டிரேடர்ஸுக்கு 50 …" → "sharma traders ko 50 …").
+function toWords(text, lang) {
+  let s = toDevanagari(String(text || '').normalize('NFC').replace(/[​-‍﻿]/g, ''));
   s = s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966));
   s = s.replace(/(\d)[,，](?=\d)/g, '$1'); // 21,240 → 21240
   s = s.replace(/₹\s*/g, ' rs ').replace(/\/-/g, ' rs ');
@@ -96,16 +103,22 @@ function toWords(text) {
   s = s.replace(/\u0001/g, '.');
   s = s.replace(/(\d)([a-zA-Zऀ-ॿ])/g, '$1 $2').replace(/([a-zA-Zऀ-ॿ])(\d)/g, '$1 $2');
   s = s.toLowerCase();
+  const raws = s.split(/\s+/).filter(Boolean);
+  const suffixes = SUFFIXES[lang] || [];
   const out = [];
-  for (const raw of s.split(/\s+/)) {
-    if (!raw) continue;
-    if (DEVANAGARI.test(raw)) {
-      const mapped = DEV_WORDS.get(raw) ?? translit(raw);
-      out.push(...mapped.split(' '));
-    } else {
-      out.push(raw);
+  raws.forEach((raw, idx) => {
+    if (!DEVANAGARI.test(raw)) { out.push(raw); return; }
+    let w = raw;
+    let marker = false;
+    const next = raws.slice(idx + 1).find((r) => r !== ',');
+    if (suffixes.length && next && /^\d/.test(next) && lookup(w) == null) {
+      const suf = suffixes.find((x) => w.length > x.length + 1 && w.endsWith(x));
+      if (suf) { w = w.slice(0, -suf.length); marker = true; }
     }
-  }
+    const mapped = lookup(w) ?? translit(w);
+    out.push(...mapped.split(' ').filter(Boolean));
+    if (marker) out.push('ko');
+  });
   return out;
 }
 
@@ -210,8 +223,8 @@ function attachSizes(toks) {
   return out;
 }
 
-export function analyze(text) {
-  const list = applyPhrases(toWords(text));
+export function analyze(text, lang = '') {
+  const list = applyPhrases(toWords(text, lang));
   const toks = attachSizes(assembleNumbers(classify(list)));
   const flags = new Set(toks.filter((t) => t.k === 'flag').map((t) => t.v));
   return { toks, flags, words: list };

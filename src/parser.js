@@ -24,6 +24,9 @@ export function itemName(ws) {
     const size = sizeLabel(w);
     if (size) return size;
     if (ITEM_ALIASES[w]) return ITEM_ALIASES[w];
+    // regional plurals: Telugu -lu, Tamil -kal, Kannada -galu, Bengali -gulo
+    const plural = /(ulu|lu|galu|gal|kal|gulo|guli)$/.exec(w);
+    if (plural && ITEM_ALIASES[w.slice(0, -plural[1].length)]) return ITEM_ALIASES[w.slice(0, -plural[1].length)];
     if (w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w)) {
       const one = w.slice(0, -1);
       return ITEM_ALIASES[one] || cap(one);
@@ -215,9 +218,9 @@ function parseTokens(toks, flags, text) {
   };
 }
 
-/** Parse a spoken order into invoice fields. */
-export function parseOrder(text) {
-  const { toks, flags } = analyze(text);
+/** Parse a spoken order into invoice fields. `lang` = app language code ('ta', 'hi', …). */
+export function parseOrder(text, lang = '') {
+  const { toks, flags } = analyze(text, lang);
   return parseTokens(toks, flags, text);
 }
 
@@ -247,8 +250,8 @@ function numberNear(toks, i, used, stopAt) {
  * Interpret a follow-up utterance against the open draft.
  * Returns { action: 'confirm' | 'cancel' | 'rerecord' | 'replace' | 'append' | 'patch' | 'none', … }
  */
-export function interpretCommand(text, draft, awaiting = null) {
-  const { toks, flags } = analyze(text);
+export function interpretCommand(text, draft, awaiting = null, lang = '') {
+  const { toks, flags } = analyze(text, lang);
   const nums = toks.filter((t) => t.k === 'num');
   const solid = toks.filter((t) => t.k !== 'sep' && !(t.k === 'w' && t.f));
   const isField = (t) => isKw(t, 'QTY', 'RATE', 'CUSTOMER', 'ITEM', 'STATE');
@@ -329,18 +332,18 @@ const Q_WORDS = new Set(`kitna kitne kitni kitnaa kya kaun kaunsa konsa sabse ho
   bikri becha beche sold sale sales kamai revenue report hafte hafta week weekly mahine mahina month today
   aaj zyada jyada jada top most batao bataiye bata bolo dikhao items`.split(/\s+/));
 
-export function isStatsQuestion(text) {
-  const { toks } = analyze(text);
+export function isStatsQuestion(text, lang = '') {
+  const { toks } = analyze(text, lang);
   if (toks.some((t) => isKw(t, 'KO', 'RS') || (t.k === 'flag' && t.v === 'forb'))) return false;
   return toks.some((t) => t.k === 'w' && Q_WORDS.has(t.v));
 }
 
-export function parseStatsQuery(text) {
-  const { toks } = analyze(text);
+export function parseStatsQuery(text, lang = '') {
+  const { toks } = analyze(text, lang);
   const ws = toks.filter((t) => t.k === 'w').map((t) => t.v);
   const has = (...xs) => xs.some((x) => ws.includes(x));
   return {
-    range: has('aaj', 'today') ? 'today' : has('kal', 'yesterday') ? 'yesterday' : has('mahine', 'mahina', 'month') ? 'month' : 'week',
+    range: has('aaj', 'today', 'todays') ? 'today' : has('kal', 'yesterday') ? 'yesterday' : has('mahine', 'mahina', 'month') ? 'month' : 'week',
     top: has('sabse', 'top', 'most', 'zyada', 'jyada', 'jada'),
     bills: has('bill', 'bills', 'invoice', 'invoices'),
     candidates: toks.filter((t) => t.k === 'w' && !t.f && !Q_WORDS.has(t.v)).map((t) => itemName([t.v]).toLowerCase()),

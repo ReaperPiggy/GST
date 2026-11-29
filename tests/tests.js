@@ -3,7 +3,7 @@
 import { parseOrder, interpretCommand, isStatsQuestion } from '../src/parser.js';
 import { translit } from '../src/nlp.js';
 import { computeTotals, amountInWords, inr, upiLink } from '../src/gst.js';
-import { mockInvoices } from '../src/store.js';
+import { mockInvoices, memory } from '../src/store.js';
 import { summarize, statsAnswerData, wordAnswer, hinglishAnswer } from '../src/stats.js';
 import { encodeQR } from '../src/qr.js';
 import { buildInvoicePdf } from '../src/invoice.js';
@@ -193,6 +193,17 @@ test('Stats answer worded in English and Hindi', () => {
   eq(wordAnswer(d, (k, ...a) => tIn('en', k, ...a)), 'This week, 140 pipe and 320 items in total were sold. Total sales: 68,400 rupees.');
   const h = statsAnswerData('इस हफ़्ते कितने पाइप बिके?', week(), settings, now, 'hi');
   eq(wordAnswer(h, (k, ...a) => tIn('hi', k, ...a)), 'इस हफ़्ते कुल 140 pipe और 320 आइटम बिके हैं, कुल बिक्री 68,400 रुपये।');
+});
+
+// --- memory of earlier bills ---------------------------------------------------------------
+test('Remembers the latest price per item and returning customers', () => {
+  const m = memory(week().sort((a, b) => new Date(b.date) - new Date(a.date)));
+  eq(m.rates.get('pipe').rate, 360, 'latest pipe price (demo bill today)');
+  eq(m.rates.get('ball valve').rate, 150);
+  eq(m.customers.get('patel brothers').state, 'Gujarat', 'saved state → IGST next time');
+  eq(m.customers.get('sharma traders').name, 'Sharma Traders');
+  const older = memory(mockInvoices(now).sort((a, b) => new Date(b.date) - new Date(a.date)));
+  eq(older.rates.get('pipe').rate, 350, 'without the demo bill, Singh Builders 2 days ago');
 });
 
 // --- female voice per language ------------------------------------------------------------

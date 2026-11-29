@@ -7,7 +7,7 @@ const KEY_INVOICES = 'bolbill.invoices.v1';
 const KEY_SEQ = 'bolbill.seq.v1';
 
 export const DEFAULT_SETTINGS = {
-  shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', uiLang: '', speak: true,
+  shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', uiLang: '', speak: true, sounds: true,
 };
 
 function read(key, fallback) {
@@ -95,6 +95,32 @@ export function createInvoice(draft, settings, now = new Date()) {
   list.unshift(inv);
   write(KEY_INVOICES, list);
   return inv;
+}
+
+/**
+ * What the shop has billed before (invoices newest first):
+ * rates: item → { rate, unit, hsn } from the latest bill with that item;
+ * customers: name → { name, state, mobile, count } (latest details win).
+ */
+export function memory(invoices) {
+  const rates = new Map();
+  const customers = new Map();
+  for (const inv of invoices) {
+    const key = inv.customer.trim().toLowerCase();
+    const c = customers.get(key);
+    if (!c) {
+      customers.set(key, { name: inv.customer.trim(), state: inv.customerState || '', mobile: inv.mobile || '', count: 1 });
+    } else {
+      c.count += 1;
+      if (!c.mobile && inv.mobile) c.mobile = inv.mobile;
+      if (!c.state && inv.customerState) c.state = inv.customerState;
+    }
+    for (const it of inv.items) {
+      const k = it.name.trim().toLowerCase();
+      if (!rates.has(k) && Number(it.rate) > 0) rates.set(k, { rate: Number(it.rate), unit: it.unit, hsn: it.hsn || '' });
+    }
+  }
+  return { rates, customers };
 }
 
 export function resetDemo() {

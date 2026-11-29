@@ -7,8 +7,9 @@
 import { parseOrder, interpretCommand, isStatsQuestion, scoreOrder, hsnFor } from './parser.js';
 import { computeTotals, inr, num, isValidUpi } from './gst.js';
 import {
-  loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay,
+  loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay, memory,
 } from './store.js';
+import { cue } from './feedback.js';
 import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
 import { buildInvoicePdf, shareText, paymentLink, shopName } from './invoice.js';
 import { qrSvg } from './qr.js';
@@ -49,17 +50,65 @@ const blankItem = () => ({ name: '', qty: null, rate: null, unit: 'pcs', hsn: ''
 const toDraftItem = (it) => ({ name: it.name || '', qty: it.qty, rate: it.rate, unit: it.unit || 'pcs', hsn: it.hsn || hsnFor(it.name) });
 
 function draftFrom(o) {
-  return {
+  return applyMemory({
     customer: o.customer || '',
     mobile: '',
     customerState: o.customerState || (o.inter ? '' : settings.homeState || ''),
+    stateLocked: !!o.customerState, // spoken explicitly — memory must not override
     needState: !!o.inter && !o.customerState,
     gstRate: o.gstRate,
     items: o.items.map(toDraftItem),
     transcript: o.transcript,
     lastHeard: o.transcript,
-  };
+  });
 }
+
+// --- memory: last price per item, saved details per returning customer -------
+let mem = null;
+const getMem = () => {
+  if (!mem) mem = memory(allInvoices());
+  return mem;
+};
+const feedbackOn = () => settings.sounds !== false;
+
+/** Fill a draft from earlier bills: missing item rates, and a returning customer's state + mobile. */
+function applyMemory(d) {
+  const m = getMem();
+  const c = m.customers.get(String(d.customer || '').trim().toLowerCase());
+  d.returning = !!c;
+  if (!d.stateLocked) {
+    if (c?.state) {
+      d.customerState = c.state;
+      d.stateFromMemory = true;
+      if (c.state !== settings.homeState) d.needState = false;
+    } else if (d.stateFromMemory) {
+      d.customerState = settings.homeState || '';
+      d.stateFromMemory = false;
+    }
+  }
+  if (c?.mobile && !d.mobile) d.mobile = c.mobile;
+  d.items.forEach((it) => {
+    const r = it.name && m.rates.get(it.name.trim().toLowerCase());
+    if (r && (it.rate == null || it.rate === '')) {
+      it.rate = r.rate;
+      it.rateFromMemory = true;
+      if (!it.hsn) it.hsn = r.hsn;
+    }
+  });
+  return d;
+}
+
+/** Known customers that look like what was said ("Sharma" → "Sharma Traders"). */
+function customerSuggestions(name) {
+  const q = String(name || '').trim().toLowerCase();
+  if (!q) return [];
+  const first = q.split(/\s+/)[0];
+  return [...getMem().customers.values()].filter((c) => {
+    const k = c.name.toLowerCase();
+    return k !== q && (k.includes(q) || q.includes(k) || (first.length >= 3 && k.split(/\s+/)[0] === first));
+  }).slice(0, 3);
+}
+const recentCustomers = () => [...getMem().customers.values()].slice(0, 8);
 
 const draftTotals = (d) => computeTotals({ ...d, customerState: d.customerState || settings.homeState }, settings.homeState);
 
@@ -153,6 +202,8 @@ function applyPatch(p) {
   if (p.customer != null) { d.customer = p.customer; ch.push(['say.chCustomer', p.customer]); }
   if (p.customerState) {
     d.customerState = p.customerState;
+    d.stateLocked = true;
+    d.stateFromMemory = false;
     d.needState = false;
     ch.push(['say.chState', p.customerState]);
     if (settings.homeState && p.customerState !== settings.homeState) ch.push(['say.chIgst']);
@@ -162,10 +213,16 @@ function applyPatch(p) {
   for (const ip of p.items || []) {
     while (d.items.length <= ip.index) d.items.push(blankItem());
     const it = d.items[ip.index];
-    if (ip.name != null) { it.name = ip.name; it.hsn = hsnFor(ip.name) || it.hsn; ch.push(['say.chItem', ip.name]); }
+    if (ip.name != null) {
+      it.name = ip.name;
+      it.hsn = hsnFor(ip.name) || it.hsn;
+      if (it.rateFromMemory && ip.rate == null) { it.rate = null; it.rateFromMemory = false; }
+      ch.push(['say.chItem', ip.name]);
+    }
     if (ip.qty != null) { it.qty = ip.qty; ch.push(['say.chQty', num(ip.qty)]); }
-    if (ip.rate != null) { it.rate = ip.rate; ch.push(['say.chRate', inr(ip.rate)]); }
+    if (ip.rate != null) { it.rate = ip.rate; it.rateFromMemory = false; ch.push(['say.chRate', inr(ip.rate)]); }
   }
+  applyMemory(d);
   return ch;
 }
 
@@ -230,6 +287,7 @@ function handleCommand(text) {
     case 'append': {
       r.items.forEach((it) => state.draft.items.push(toDraftItem(it)));
       if (r.gstRate != null) state.draft.gstRate = r.gstRate;
+      applyMemory(state.draft);
       const tot = draftTotals(state.draft);
       const missing = missingFields(state.draft);
       if (missing.length) { refreshDraft({ speakMode: 'patch' }); return; }
@@ -252,12 +310,15 @@ function confirmDraft() {
   state.view = 'confirm';
   if (miss.length) {
     state.awaiting = miss[0];
+    cue('error', feedbackOn());
     talk(followUp(miss[0]));
     toast(t('amberToast'));
     render();
     return;
   }
   const inv = createInvoice(state.draft, settings);
+  mem = null; // new prices / customer details are remembered from now on
+  cue('success', feedbackOn());
   state.invoice = inv;
   state.fromList = false;
   state.draft = null;
@@ -292,6 +353,7 @@ function startListening(mode = listenMode()) {
   state.listen = { mode, final: '', interim: '', error: '' };
   state.sheet = null;
   render();
+  cue('start', feedbackOn());
   listener.start({
     lang: recognitionTag(lang()),
     onUpdate: (final, interim) => {
@@ -300,9 +362,11 @@ function startListening(mode = listenMode()) {
       state.listen.interim = interim;
       paintLive();
     },
+    onLevel: paintLevel,
     onDone: (text, alts) => {
       const m = state.listen?.mode || mode;
       if (!text) { showListenError('no-speech'); return; }
+      cue('stop', feedbackOn());
       state.listen = null;
       render();
       handleUtterance(text, m, alts);
@@ -311,7 +375,21 @@ function startListening(mode = listenMode()) {
   });
 }
 
+// Live mic meter: bars taller in the middle, like a voice waveform.
+const LEVEL_BARS = 23;
+const LEVEL_SHAPE = Array.from({ length: LEVEL_BARS }, (_, i) => 0.35 + 0.65 * Math.sin((Math.PI * (i + 0.5)) / LEVEL_BARS));
+function paintLevel(level) {
+  const box = document.getElementById('level');
+  if (!box) return;
+  box.classList.toggle('hearing', level > 0.12);
+  box.querySelectorAll('i').forEach((bar, i) => {
+    const jitter = 0.75 + Math.random() * 0.5;
+    bar.style.transform = `scaleY(${Math.max(0.08, Math.min(1, level * LEVEL_SHAPE[i] * jitter * 1.3))})`;
+  });
+}
+
 function showListenError(err) {
+  cue('error', feedbackOn());
   const msg = t(`errors.${err}`) || t('errors.other', err);
   state.listen = { ...(state.listen || { mode: listenMode(), final: '', interim: '' }), error: msg };
   render();
@@ -529,6 +607,7 @@ function viewConfirm() {
   const A = (f, i) => (state.awaiting && state.awaiting.field === f && (i == null || state.awaiting.index === i) ? 'asking' : '');
   const custState = d.customerState || settings.homeState;
   const supply = !settings.homeState ? t('addShopState') : tot.inter ? t('otherState') : t('sameState');
+  const suggest = customerSuggestions(d.customer);
   const items = d.items.map((it, i) => {
     const ln = tot.lines[i];
     return `<div class="item">
@@ -540,8 +619,9 @@ function viewConfirm() {
         <button class="num ${M('qty', i)} ${A('qty', i)}" data-act="field" data-field="qty" data-i="${i}">
           <span class="label">${esc(t('qty'))}</span><span class="value">${it.qty != null ? num(it.qty) : '?'}</span><small>${esc(it.unit || 'pcs')}</small></button>
         <span class="op" aria-hidden="true">×</span>
-        <button class="num ${M('rate', i)} ${A('rate', i)}" data-act="field" data-field="rate" data-i="${i}">
-          <span class="label">${esc(t('rate'))}</span><span class="value">${it.rate != null ? rs(it.rate) : '?'}</span><small>${esc(t('each'))}</small></button>
+        <button class="num ${M('rate', i)} ${A('rate', i)} ${it.rateFromMemory ? 'remembered' : ''}" data-act="field" data-field="rate" data-i="${i}">
+          <span class="label">${esc(t('rate'))}</span><span class="value">${it.rate != null ? rs(it.rate) : '?'}</span>
+          <small>${it.rateFromMemory ? `${icon('redo')} ${esc(t('lastPrice'))}` : esc(t('each'))}</small></button>
         <div class="num result"><span class="label">${esc(t('amount'))}</span><span class="value">${rs(ln.amount)}</span></div>
       </div>
     </div>`;
@@ -556,8 +636,10 @@ function viewConfirm() {
     <p class="heard">${esc(t('youSaid', d.lastHeard || d.transcript || ''))}</p>
     <div class="card bill-card">
       <button class="field big ${M('customer')} ${A('customer')}" data-act="field" data-field="customer">
-        <span class="label">${esc(t('customer'))}</span><span class="value">${d.customer ? esc(d.customer) : esc(t('customerPh'))}</span>${icon('pencil', 'edit-ic')}
+        <span class="label">${esc(t('customer'))}${d.returning ? ` <em class="badge">${icon('check')} ${esc(t('returning'))}</em>` : ''}</span>
+        <span class="value">${d.customer ? esc(d.customer) : esc(t('customerPh'))}</span>${icon('pencil', 'edit-ic')}
       </button>
+      ${!d.returning && suggest.length ? `<div class="suggest"><span>${esc(t('didYouMean'))}</span>${suggest.map((c) => `<button class="chip" data-act="pick-customer" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
       <button class="field slim ${M('state')} ${A('state')}" data-act="field" data-field="state">
         <span class="label">${esc(t('state'))}</span><span class="value">${esc(custState || t('notSet'))} <small>${esc(supply)}</small></span>${icon('pencil', 'edit-ic')}
       </button>
@@ -568,13 +650,22 @@ function viewConfirm() {
       </div>
       ${totalsHtml(tot)}
     </div>
-    <button class="btn primary xl" data-act="confirm">${icon('check')} ${esc(t('confirmBtn'))}</button>
     <div class="btn-row">
       <button class="btn ghost" data-act="edit">${icon('pencil')} ${esc(t('editManually'))}</button>
       <button class="btn ghost" data-act="rerecord">${icon('redo')} ${esc(t('rerecord'))}</button>
     </div>
     <p class="voice-tip">${icon('mic')} ${esc(t('voiceTip'))}</p>
+    ${actionBar(tot, miss.length, 'confirm', t('confirmShort'))}
   </section>`;
+}
+
+/** Always-visible bar above the mic: grand total + the main action (no scrolling to confirm). */
+function actionBar(tot, missing, act, label) {
+  const note = missing ? `<small class="ab-miss">${icon('alert')} ${esc(t('toFill', missing))}</small>` : `<small>${tot.inter ? 'IGST' : 'CGST + SGST'}</small>`;
+  return `<div class="action-bar" role="region" aria-label="${esc(t('grandTotal'))}">
+    <div class="ab-total"><span class="label">${esc(t('grandTotal'))}</span><b id="bar-total">${rs(tot.total)}</b>${note}</div>
+    <button class="btn primary" data-act="${act}">${icon('check')} ${esc(label)}</button>
+  </div>`;
 }
 
 function viewEdit() {
@@ -596,7 +687,8 @@ function viewEdit() {
       <button class="icon-btn" data-act="edit-done" aria-label="${esc(t('back'))}">${icon('x')}</button>
     </div>
     <div class="card form">
-      <label class="fld"><span>${esc(t('fieldTitle.customer'))}</span><input data-bind="customer" value="${esc(d.customer)}" autocomplete="off"></label>
+      <label class="fld"><span>${esc(t('fieldTitle.customer'))}</span><input data-bind="customer" value="${esc(d.customer)}" autocomplete="off" list="cust-list"></label>
+      <datalist id="cust-list">${recentCustomers().map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>
       <label class="fld"><span>${esc(t('customerMobile'))}</span><input data-bind="mobile" inputmode="tel" value="${esc(d.mobile)}" placeholder="98XXXXXXXX"></label>
       <label class="fld"><span>${esc(t('fieldTitle.state'))}</span><select data-bind="customerState">${stateOptions(d.customerState || settings.homeState, t('sameAsShop'))}</select></label>
       <div class="fld"><span>${esc(t('gstRate'))}</span><div class="chips">${gstChips(d.gstRate)}</div></div>
@@ -604,7 +696,7 @@ function viewEdit() {
     ${items}
     <button class="btn ghost wide" data-act="add-item">${icon('plus')} ${esc(t('addItem'))}</button>
     <div class="card">${totalsHtml(draftTotals(d), 'edit-totals')}</div>
-    <button class="btn primary xl" data-act="edit-done">${icon('check')} ${esc(t('saveBack'))}</button>
+    ${actionBar(draftTotals(d), 0, 'edit-done', t('save'))}
   </section>`;
 }
 
@@ -655,7 +747,7 @@ function listenSheet() {
         <span id="live-ph" class="ph" ${L.final || L.interim ? 'hidden' : ''}>${live ? esc(t('speakNow')) : ''}</span>
         <span id="live-final">${esc(L.final)}</span><span id="live-interim" class="interim">${esc(L.interim)}</span>
       </div>
-      ${L.error ? `<p class="listen-error">${icon('alert')} ${esc(L.error)}</p>` : ''}
+      ${L.error ? `<p class="listen-error">${icon('alert')} ${esc(L.error)}</p>` : `<div class="level" id="level" aria-hidden="true">${'<i></i>'.repeat(LEVEL_BARS)}</div>`}
       <div class="listen-mic">
         <button class="mic big ${live ? 'live' : ''}" data-act="${live ? 'listen-stop' : 'listen-rerecord'}" aria-label="${esc(live ? t('done') : t('rerecord'))}">${icon(live ? 'stop' : 'mic')}</button>
       </div>
@@ -708,7 +800,10 @@ function fieldSheet() {
   }[field];
   const input = `<input id="qe" class="big-input" ${conf[2] === 'num' ? 'inputmode="decimal"' : 'autocomplete="off"'} enterkeyhint="done" value="${esc(conf[1])}">`;
   const unit = field === 'qty' ? `<label class="fld"><span>${esc(t('unit'))}</span><select id="qe-unit">${unitOptions(it.unit)}</select></label>` : '';
-  return sheetWrap(esc(conf[0]), `${input}${unit}${actions}`);
+  const recent = field === 'customer' && recentCustomers().length
+    ? `<p class="muted">${esc(t('recentCustomers'))}</p><div class="chips wrap" id="cust-chips">${recentCustomers().map((c) => `<button class="chip" data-act="pick-customer" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join('')}</div>`
+    : '';
+  return sheetWrap(esc(conf[0]), `${input}${unit}${actions}${recent}`);
 }
 
 function typeSheet() {
@@ -731,6 +826,7 @@ function settingsSheet() {
     <label class="fld"><span>${esc(t('address'))}</span><input id="s-addr" value="${esc(s.address)}" placeholder="${esc(t('addressPh'))}"></label>
     <label class="fld"><span>${esc(t('phone'))}</span><input id="s-phone" value="${esc(s.phone)}" inputmode="tel"></label>
     <label class="toggle"><input type="checkbox" id="s-speak" ${s.speak ? 'checked' : ''}><span>${esc(t('readBack'))}</span></label>
+    <label class="toggle"><input type="checkbox" id="s-sounds" ${s.sounds !== false ? 'checked' : ''}><span>${esc(t('soundsVibration'))}</span></label>
     <p id="s-error" class="form-error" role="alert"></p>
     <button class="btn primary xl" data-act="settings-save">${icon('check')} ${esc(t('save'))}</button>
     <button class="link danger" data-act="reset-demo">${esc(t('resetDemo'))}</button>
@@ -758,6 +854,7 @@ function render() {
   else { state.view = 'home'; body = state.tab === 'stats' ? viewStats() : viewHome(); }
   app.innerHTML = `${topbar()}<main class="main">${body}</main>${dock()}${state.sheet ? sheet() : ''}${state.listen ? listenSheet() : ''}`;
   document.body.classList.toggle('locked', !!(state.sheet || state.listen));
+  document.body.classList.toggle('has-bar', (state.view === 'confirm' || state.view === 'edit') && !!state.draft);
   window.scrollTo(0, y);
   lastKey = key;
   const focus = document.getElementById('qe') || document.getElementById('type-box');
@@ -774,13 +871,18 @@ function saveQuickEdit() {
   const d = state.draft;
   const v = document.getElementById('qe').value;
   if (field === 'customer') d.customer = v.trim();
-  else if (field === 'state') { d.customerState = v; d.needState = false; }
+  else if (field === 'state') { d.customerState = v; d.stateLocked = true; d.stateFromMemory = false; d.needState = false; }
   else {
     const it = d.items[i];
-    if (field === 'name') { it.name = v.trim(); it.hsn = hsnFor(it.name) || it.hsn; }
+    if (field === 'name') {
+      it.name = v.trim();
+      it.hsn = hsnFor(it.name) || it.hsn;
+      if (it.rateFromMemory) { it.rate = null; it.rateFromMemory = false; }
+    }
     if (field === 'qty') { it.qty = parseNum(v); it.unit = document.getElementById('qe-unit')?.value || it.unit; }
-    if (field === 'rate') it.rate = parseNum(v);
+    if (field === 'rate') { it.rate = parseNum(v); it.rateFromMemory = false; }
   }
+  applyMemory(d);
   state.sheet = null;
   refreshDraft();
 }
@@ -810,6 +912,7 @@ function saveSettingsForm() {
     address: v('s-addr').trim(),
     phone: v('s-phone').trim(),
     speak: document.getElementById('s-speak').checked,
+    sounds: document.getElementById('s-sounds').checked,
   };
   saveSettings(settings);
   setLang(settings.uiLang);
@@ -838,6 +941,12 @@ const ACTIONS = {
   replay: () => state.say && say(state.say),
   field: (el) => { state.sheet = { type: 'field', field: el.dataset.field, i: el.dataset.i != null ? +el.dataset.i : null }; render(); },
   'qe-save': saveQuickEdit,
+  'pick-customer': (el) => {
+    state.draft.customer = el.dataset.name;
+    applyMemory(state.draft);
+    state.sheet = null;
+    refreshDraft();
+  },
   gst: (el) => { state.draft.gstRate = Number(el.dataset.v); refreshDraft(); },
   confirm: confirmDraft,
   edit: () => { if (!state.draft.items.length) state.draft.items.push(blankItem()); state.view = 'edit'; render(); },
@@ -873,6 +982,7 @@ const ACTIONS = {
   'reset-demo': () => {
     if (!window.confirm(t('resetConfirm'))) return;
     resetDemo();
+    mem = null;
     state.sheet = null;
     toast(t('resetToast'));
     render();
@@ -894,12 +1004,19 @@ app.addEventListener('input', (e) => {
     if (match) document.getElementById('s-state').value = match;
     return;
   }
+  if (el.id === 'qe' && document.getElementById('cust-chips')) {
+    // filter the recent-customer chips as the name is typed
+    const q = el.value.trim().toLowerCase();
+    document.querySelectorAll('#cust-chips .chip').forEach((c) => { c.hidden = !!q && !c.dataset.name.toLowerCase().includes(q); });
+    return;
+  }
   if (!el.dataset.bind || !state.draft) return;
   const key = el.dataset.bind;
   if (el.dataset.i != null) {
     const it = state.draft.items[+el.dataset.i];
     if (key === 'qty' || key === 'rate') it[key] = parseNum(el.value);
     else it[key] = el.value;
+    if (key === 'rate') it.rateFromMemory = false;
     if (key === 'name') {
       it.hsn = hsnFor(el.value) || it.hsn;
       const hsnInput = app.querySelector(`[data-bind="hsn"][data-i="${el.dataset.i}"]`);
@@ -907,10 +1024,26 @@ app.addEventListener('input', (e) => {
     }
   } else if (key === 'customerState') {
     state.draft.customerState = el.value;
+    state.draft.stateLocked = true;
+    state.draft.stateFromMemory = false;
     state.draft.needState = false;
   } else state.draft[key] = el.value;
+  const tot = draftTotals(state.draft);
   const box = document.getElementById('edit-totals');
-  if (box) box.outerHTML = totalsHtml(draftTotals(state.draft), 'edit-totals');
+  if (box) box.outerHTML = totalsHtml(tot, 'edit-totals');
+  const bar = document.getElementById('bar-total');
+  if (bar) bar.textContent = rs(tot.total);
+});
+
+// When a known customer is picked in the edit form, bring in their saved state / mobile.
+app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (state.view !== 'edit' || !state.draft) return;
+  if (el.dataset.bind === 'customer' || el.dataset.bind === 'name') {
+    const before = JSON.stringify([state.draft.customerState, state.draft.mobile, state.draft.items.map((i) => i.rate)]);
+    applyMemory(state.draft);
+    if (JSON.stringify([state.draft.customerState, state.draft.mobile, state.draft.items.map((i) => i.rate)]) !== before) render();
+  }
 });
 
 app.addEventListener('keydown', (e) => {

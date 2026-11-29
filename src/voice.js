@@ -14,7 +14,7 @@ export class Listener {
     return !!this.rec;
   }
 
-  start({ lang = 'hi-IN', onUpdate, onDone, onError }) {
+  start({ lang = 'hi-IN', onUpdate, onDone, onError, onLevel }) {
     this.abort();
     const rec = new SR();
     this.rec = rec;
@@ -26,6 +26,8 @@ export class Listener {
     let interim = '';
     let alternatives = [];
     let error = null;
+    const stopLevel = onLevel ? this.meter(rec, onLevel) : () => {};
+    this.levelStop = stopLevel;
 
     rec.onresult = (e) => {
       finals = [];
@@ -42,6 +44,7 @@ export class Listener {
     };
     rec.onerror = (e) => { error = e.error; };
     rec.onend = () => {
+      stopLevel();
       if (this.rec !== rec) return; // aborted / replaced
       this.rec = null;
       const text = finals.join(' ').trim() || interim.trim();
@@ -52,6 +55,7 @@ export class Listener {
     try {
       rec.start();
     } catch {
+      stopLevel();
       this.rec = null;
       onError?.('not-allowed');
     }
@@ -66,10 +70,62 @@ export class Listener {
   abort() {
     const r = this.rec;
     this.rec = null;
+    this.levelStop?.();
+    this.levelStop = null;
     if (r) {
       r.onend = null;
       try { r.abort(); } catch { /* ignore */ }
     }
+  }
+
+  /**
+   * Live input level 0..1 for the on-screen meter (~60 fps).
+   * Desktop: real microphone loudness via Web Audio. Phones: Android/iOS won't
+   * share the mic with speech recognition, so the meter follows the
+   * recogniser's own sound/speech events instead. Returns a stop function.
+   */
+  meter(rec, onLevel) {
+    let heard = false;
+    rec.onsoundstart = () => { heard = true; };
+    rec.onspeechstart = () => { heard = true; };
+    rec.onsoundend = () => { heard = false; };
+    rec.onspeechend = () => { heard = false; };
+    let analyser = null;
+    let buf = null;
+    let raf = 0;
+    const cleanups = [];
+    const tick = () => {
+      let level;
+      if (analyser) {
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; }
+        level = Math.min(1, Math.sqrt(sum / buf.length) * 5);
+      } else {
+        level = heard ? 0.35 + Math.random() * 0.55 : 0.03 + Math.random() * 0.04;
+      }
+      onLevel(level);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!mobile && navigator.mediaDevices?.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+        if (this.rec !== rec) { stream.getTracks().forEach((t) => t.stop()); return; }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ac = new AC();
+        analyser = ac.createAnalyser();
+        analyser.fftSize = 512;
+        buf = new Uint8Array(analyser.fftSize);
+        ac.createMediaStreamSource(stream).connect(analyser);
+        cleanups.push(() => { stream.getTracks().forEach((t) => t.stop()); ac.close().catch(() => {}); });
+      }).catch(() => { /* fall back to event-driven meter */ });
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      cleanups.splice(0).forEach((fn) => fn());
+      onLevel(0);
+    };
   }
 }
 

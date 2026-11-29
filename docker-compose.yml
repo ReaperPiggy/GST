@@ -1,0 +1,8 @@
+services:
+  bolbill:
+    build: .
+    image: bolbill:latest
+    container_name: bolbill
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    restart: unless-stopped

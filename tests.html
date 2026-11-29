@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BolBill — tests</title>
+  <style>
+    body { font: 15px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; margin: 24px; color: #14213D; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    #summary { font-weight: 700; margin: 0 0 16px; }
+    li { padding: 4px 0; list-style: none; }
+    .ok::before { content: "✔ "; color: #0F7B45; }
+    .fail::before { content: "✘ "; color: #C92A2A; }
+    .fail { color: #C92A2A; }
+    small { display: block; color: #5B6474; }
+  </style>
+</head>
+<body>
+  <h1>BolBill test suite</h1>
+  <p id="summary">Running…</p>
+  <ul id="list"></ul>
+  <script type="module">
+    import { run } from './tests/tests.js';
+    const results = await run();
+    const failed = results.filter((r) => !r.ok);
+    document.getElementById('summary').textContent = `${results.length - failed.length} / ${results.length} passed`;
+    document.getElementById('list').innerHTML = results.map((r) =>
+      `<li class="${r.ok ? 'ok' : 'fail'}">${r.name}${r.ok ? '' : `<small>${r.err}</small>`}</li>`).join('');
+    window.__results = results;
+  </script>
+</body>
+</html>

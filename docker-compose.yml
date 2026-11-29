@@ -6,3 +6,17 @@ services:
     ports:
       - "${APP_PORT:-3000}:3000"
     restart: unless-stopped
+
+  # Optional AI understanding (Claude). Off by default - the app works without it.
+  # Turn on with:  docker compose --profile ai up --build   (needs ANTHROPIC_API_KEY in .env)
+  ai:
+    profiles: ["ai"]
+    build: ./ai
+    image: bolbill-ai:latest
+    container_name: bolbill-ai
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+    expose:
+      - "8787"
+    restart: unless-stopped

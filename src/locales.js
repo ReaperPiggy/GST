@@ -759,3 +759,19 @@ const or = {
 };
 
 export const LOCALES = { en, hi, bn, mr, gu, pa, ta, te, kn, ml, or };
+
+// Strings for the confirm bar, remembered prices/customers and feedback cues.
+const EXTRA = {
+  en: { confirmShort: 'Create bill', toFill: (n) => `${n} to fill`, lastPrice: 'last price', returning: 'Returning customer', didYouMean: 'Did you mean', recentCustomers: 'Recent customers', soundsVibration: 'Sounds & vibration' },
+  hi: { confirmShort: 'बिल बनाएँ', toFill: (n) => `${n} भरना बाकी`, lastPrice: 'पिछला रेट', returning: 'पुराने ग्राहक', didYouMean: 'क्या आपका मतलब', recentCustomers: 'हाल के ग्राहक', soundsVibration: 'आवाज़ और वाइब्रेशन' },
+  bn: { confirmShort: 'বিল বানান', toFill: (n) => `${n}টি বাকি`, lastPrice: 'আগের দাম', returning: 'পুরনো ক্রেতা', didYouMean: 'আপনি কি বোঝাতে চান', recentCustomers: 'সাম্প্রতিক ক্রেতা', soundsVibration: 'শব্দ ও ভাইব্রেশন' },
+  mr: { confirmShort: 'बिल बनवा', toFill: (n) => `${n} बाकी`, lastPrice: 'मागील दर', returning: 'जुने ग्राहक', didYouMean: 'तुम्हाला हे म्हणायचे आहे का', recentCustomers: 'अलीकडील ग्राहक', soundsVibration: 'आवाज आणि कंपन' },
+  gu: { confirmShort: 'બિલ બનાવો', toFill: (n) => `${n} બાકી`, lastPrice: 'છેલ્લો ભાવ', returning: 'જૂના ગ્રાહક', didYouMean: 'શું તમારો મતલબ', recentCustomers: 'તાજેતરના ગ્રાહકો', soundsVibration: 'અવાજ અને વાઇબ્રેશન' },
+  pa: { confirmShort: 'ਬਿੱਲ ਬਣਾਓ', toFill: (n) => `${n} ਬਾਕੀ`, lastPrice: 'ਪਿਛਲਾ ਰੇਟ', returning: 'ਪੁਰਾਣੇ ਗਾਹਕ', didYouMean: 'ਕੀ ਤੁਹਾਡਾ ਮਤਲਬ', recentCustomers: 'ਹਾਲੀਆ ਗਾਹਕ', soundsVibration: 'ਆਵਾਜ਼ ਅਤੇ ਵਾਈਬ੍ਰੇਸ਼ਨ' },
+  ta: { confirmShort: 'பில் போடு', toFill: (n) => `${n} நிரப்ப வேண்டும்`, lastPrice: 'முந்தைய விலை', returning: 'பழைய வாடிக்கையாளர்', didYouMean: 'இதுவா', recentCustomers: 'சமீபத்திய வாடிக்கையாளர்கள்', soundsVibration: 'ஒலி மற்றும் அதிர்வு' },
+  te: { confirmShort: 'బిల్ చేయి', toFill: (n) => `${n} నింపాలి`, lastPrice: 'గత ధర', returning: 'పాత కస్టమర్', didYouMean: 'మీ ఉద్దేశం', recentCustomers: 'ఇటీవలి కస్టమర్లు', soundsVibration: 'శబ్దం మరియు వైబ్రేషన్' },
+  kn: { confirmShort: 'ಬಿಲ್ ಮಾಡಿ', toFill: (n) => `${n} ಬಾಕಿ`, lastPrice: 'ಹಿಂದಿನ ಬೆಲೆ', returning: 'ಹಳೆಯ ಗ್ರಾಹಕ', didYouMean: 'ನೀವು ಹೇಳಿದ್ದು', recentCustomers: 'ಇತ್ತೀಚಿನ ಗ್ರಾಹಕರು', soundsVibration: 'ಶಬ್ದ ಮತ್ತು ಕಂಪನ' },
+  ml: { confirmShort: 'ബിൽ ഉണ്ടാക്കുക', toFill: (n) => `${n} ബാക്കി`, lastPrice: 'മുൻ വില', returning: 'പഴയ ഉപഭോക്താവ്', didYouMean: 'ഇതാണോ ഉദ്ദേശിച്ചത്', recentCustomers: 'സമീപകാല ഉപഭോക്താക്കൾ', soundsVibration: 'ശബ്ദവും വൈബ്രേഷനും' },
+  or: { confirmShort: 'ବିଲ୍ କରନ୍ତୁ', toFill: (n) => `${n} ବାକି`, lastPrice: 'ପୂର୍ବ ଦର', returning: 'ପୁରୁଣା ଗ୍ରାହକ', didYouMean: 'ଆପଣ କହୁଛନ୍ତି କି', recentCustomers: 'ସାମ୍ପ୍ରତିକ ଗ୍ରାହକ', soundsVibration: 'ଶବ୍ଦ ଓ କମ୍ପନ' },
+};
+for (const [code, strings] of Object.entries(EXTRA)) Object.assign(LOCALES[code], strings);

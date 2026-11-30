@@ -488,6 +488,10 @@ body.has-bar .assist { top: calc(66px + env(safe-area-inset-top)); bottom: auto;
 .pay-status.due { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
 .pay-status .link { padding: 4px 0; }
 .toggles { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+/* to pay (money the shop owes): brand colour, so it never looks like money coming in */
+.pay-card { border-left-color: var(--brand); }
+.pay-card .dues-head .mid { color: var(--ink); }
+.pay-card .dues-head .link { white-space: nowrap; }
 
 /* ---------- bill history ---------- */
 .ic.flip { transform: rotate(180deg); }

@@ -969,3 +969,143 @@ for (const [code, { say, ...strings }] of Object.entries(DUES)) {
   Object.assign(LOCALES[code], strings);
   Object.assign(LOCALES[code].say, say);
 }
+
+// To pay: money the shop owes its suppliers.
+const PAY = {
+  en: {
+    toPay: 'To pay (suppliers)', payLine: (c) => `${c} supplier${c === 1 ? '' : 's'} to pay`, nothingToPay: 'Nothing to pay',
+    addPayable: 'Add', markPaidShort: 'Paid', payableTitle: 'Money you owe', supplierName: 'Supplier name', amountRs: 'Amount ₹',
+    payHint: 'Or say: “Gupta ko 5000 dene hain”',
+    say: {
+      toPay: (amt, n, name, top) => `You owe ${amt} rupees to ${n} supplier${n === 1 ? '' : 's'}. The most to ${name}: ${top} rupees.`,
+      nothingToPay: 'You don’t owe anyone right now.',
+      payAdded: (name, amt) => `Noted: you owe ${name} ${amt} rupees.`,
+      payDone: (name) => `Done. ${name} is paid.`,
+      payNeed: 'Say the name and the amount, like “Gupta ko 5000 dene hain”.',
+    },
+  },
+  hi: {
+    toPay: 'देना बाकी (सप्लायर)', payLine: (c) => `${c} सप्लायर को देना है`, nothingToPay: 'किसी को कुछ नहीं देना',
+    addPayable: 'जोड़ें', markPaidShort: 'दे दिया', payableTitle: 'जो पैसा देना है', supplierName: 'सप्लायर का नाम', amountRs: 'रकम ₹',
+    payHint: 'या बोलिए: “गुप्ता को 5000 देने हैं”',
+    say: {
+      toPay: (amt, n, name, top) => `आपको ${n} सप्लायर को ${amt} रुपये देने हैं। सबसे ज़्यादा ${name} को: ${top} रुपये।`,
+      nothingToPay: 'अभी आपको किसी को कुछ नहीं देना है।',
+      payAdded: (name, amt) => `लिख लिया: ${name} को ${amt} रुपये देने हैं।`,
+      payDone: (name) => `ठीक है, ${name} का हिसाब चुकता।`,
+      payNeed: 'नाम और रकम बोलिए, जैसे “गुप्ता को 5000 देने हैं”।',
+    },
+  },
+  bn: {
+    toPay: 'দিতে হবে (সাপ্লায়ার)', payLine: (c) => `${c} জন সাপ্লায়ারকে দিতে হবে`, nothingToPay: 'কাউকে কিছু দিতে হবে না',
+    addPayable: 'যোগ করুন', markPaidShort: 'দিয়েছি', payableTitle: 'যে টাকা দিতে হবে', supplierName: 'সাপ্লায়ারের নাম', amountRs: 'টাকা ₹',
+    payHint: 'অথবা বলুন: “গুপ্তাকে 5000 দিতে হবে”',
+    say: {
+      toPay: (amt, n, name, top) => `${n} জন সাপ্লায়ারকে ${amt} টাকা দিতে হবে। সবচেয়ে বেশি ${name}-কে: ${top} টাকা।`,
+      nothingToPay: 'এখন কাউকে কিছু দিতে হবে না।',
+      payAdded: (name, amt) => `লিখে রাখলাম: ${name}-কে ${amt} টাকা দিতে হবে।`,
+      payDone: (name) => `ঠিক আছে, ${name}-এর টাকা দেওয়া হয়ে গেছে।`,
+      payNeed: 'নাম আর টাকা বলুন, যেমন “গুপ্তাকে 5000 দিতে হবে”।',
+    },
+  },
+  mr: {
+    toPay: 'देणे बाकी (पुरवठादार)', payLine: (c) => `${c} पुरवठादारांना देणे`, nothingToPay: 'कोणालाही काही देणे नाही',
+    addPayable: 'जोडा', markPaidShort: 'दिले', payableTitle: 'जे पैसे द्यायचे आहेत', supplierName: 'पुरवठादाराचे नाव', amountRs: 'रक्कम ₹',
+    payHint: 'किंवा म्हणा: “गुप्ता ला 5000 द्यायचे आहेत”',
+    say: {
+      toPay: (amt, n, name, top) => `तुम्हाला ${n} पुरवठादारांना ${amt} रुपये द्यायचे आहेत. सर्वात जास्त ${name} यांना: ${top} रुपये.`,
+      nothingToPay: 'सध्या कोणालाही काही देणे नाही.',
+      payAdded: (name, amt) => `नोंद केली: ${name} यांना ${amt} रुपये द्यायचे आहेत.`,
+      payDone: (name) => `ठीक आहे, ${name} यांचे पैसे दिले.`,
+      payNeed: 'नाव आणि रक्कम सांगा, जसे “गुप्ता ला 5000 द्यायचे आहेत”.',
+    },
+  },
+  gu: {
+    toPay: 'આપવાના બાકી (સપ્લાયર)', payLine: (c) => `${c} સપ્લાયરને આપવાના`, nothingToPay: 'કોઈને કંઈ આપવાનું નથી',
+    addPayable: 'ઉમેરો', markPaidShort: 'આપી દીધા', payableTitle: 'જે પૈસા આપવાના છે', supplierName: 'સપ્લાયરનું નામ', amountRs: 'રકમ ₹',
+    payHint: 'અથવા બોલો: “ગુપ્તાને 5000 આપવાના છે”',
+    say: {
+      toPay: (amt, n, name, top) => `તમારે ${n} સપ્લાયરને ${amt} રૂપિયા આપવાના છે. સૌથી વધુ ${name} ને: ${top} રૂપિયા.`,
+      nothingToPay: 'હમણાં કોઈને કંઈ આપવાનું નથી.',
+      payAdded: (name, amt) => `નોંધ્યું: ${name} ને ${amt} રૂપિયા આપવાના છે.`,
+      payDone: (name) => `ઠીક છે, ${name} ને પૈસા આપી દીધા.`,
+      payNeed: 'નામ અને રકમ બોલો, જેમ કે “ગુપ્તાને 5000 આપવાના છે”.',
+    },
+  },
+  pa: {
+    toPay: 'ਦੇਣੇ ਬਾਕੀ (ਸਪਲਾਇਰ)', payLine: (c) => `${c} ਸਪਲਾਇਰਾਂ ਨੂੰ ਦੇਣੇ`, nothingToPay: 'ਕਿਸੇ ਨੂੰ ਕੁਝ ਨਹੀਂ ਦੇਣਾ',
+    addPayable: 'ਜੋੜੋ', markPaidShort: 'ਦੇ ਦਿੱਤੇ', payableTitle: 'ਜੋ ਪੈਸੇ ਦੇਣੇ ਹਨ', supplierName: 'ਸਪਲਾਇਰ ਦਾ ਨਾਮ', amountRs: 'ਰਕਮ ₹',
+    payHint: 'ਜਾਂ ਬੋਲੋ: “ਗੁਪਤਾ ਨੂੰ 5000 ਦੇਣੇ ਹਨ”',
+    say: {
+      toPay: (amt, n, name, top) => `ਤੁਸੀਂ ${n} ਸਪਲਾਇਰਾਂ ਨੂੰ ${amt} ਰੁਪਏ ਦੇਣੇ ਹਨ। ਸਭ ਤੋਂ ਵੱਧ ${name} ਨੂੰ: ${top} ਰੁਪਏ।`,
+      nothingToPay: 'ਹੁਣ ਕਿਸੇ ਨੂੰ ਕੁਝ ਨਹੀਂ ਦੇਣਾ।',
+      payAdded: (name, amt) => `ਲਿਖ ਲਿਆ: ${name} ਨੂੰ ${amt} ਰੁਪਏ ਦੇਣੇ ਹਨ।`,
+      payDone: (name) => `ਠੀਕ ਹੈ, ${name} ਨੂੰ ਪੈਸੇ ਦੇ ਦਿੱਤੇ।`,
+      payNeed: 'ਨਾਮ ਅਤੇ ਰਕਮ ਬੋਲੋ, ਜਿਵੇਂ “ਗੁਪਤਾ ਨੂੰ 5000 ਦੇਣੇ ਹਨ”।',
+    },
+  },
+  ta: {
+    toPay: 'கொடுக்க வேண்டியது (சப்ளையர்)', payLine: (c) => `${c} சப்ளையர்களுக்கு கொடுக்க வேண்டும்`, nothingToPay: 'யாருக்கும் எதுவும் கொடுக்க வேண்டியதில்லை',
+    addPayable: 'சேர்', markPaidShort: 'கொடுத்தாச்சு', payableTitle: 'கொடுக்க வேண்டிய பணம்', supplierName: 'சப்ளையர் பெயர்', amountRs: 'தொகை ₹',
+    payHint: 'அல்லது சொல்லுங்கள்: “குப்தாவுக்கு 5000 கொடுக்கணும்”',
+    say: {
+      toPay: (amt, n, name, top) => `${n} சப்ளையர்களுக்கு ${amt} ரூபாய் கொடுக்க வேண்டும். அதிகமாக ${name} க்கு: ${top} ரூபாய்.`,
+      nothingToPay: 'இப்போது யாருக்கும் எதுவும் கொடுக்க வேண்டியதில்லை.',
+      payAdded: (name, amt) => `குறித்துக்கொண்டேன்: ${name} க்கு ${amt} ரூபாய் கொடுக்க வேண்டும்.`,
+      payDone: (name) => `சரி, ${name} க்கு பணம் கொடுத்தாச்சு.`,
+      payNeed: 'பெயரும் தொகையும் சொல்லுங்கள், உதாரணம் “குப்தாவுக்கு 5000 கொடுக்கணும்”.',
+    },
+  },
+  te: {
+    toPay: 'ఇవ్వాల్సింది (సప్లయర్)', payLine: (c) => `${c} సప్లయర్లకు ఇవ్వాలి`, nothingToPay: 'ఎవరికీ ఏమీ ఇవ్వాల్సింది లేదు',
+    addPayable: 'జోడించు', markPaidShort: 'ఇచ్చేశాను', payableTitle: 'ఇవ్వాల్సిన డబ్బు', supplierName: 'సప్లయర్ పేరు', amountRs: 'మొత్తం ₹',
+    payHint: 'లేదా చెప్పండి: “గుప్తాకు 5000 ఇవ్వాలి”',
+    say: {
+      toPay: (amt, n, name, top) => `మీరు ${n} సప్లయర్లకు ${amt} రూపాయలు ఇవ్వాలి. ఎక్కువగా ${name} కు: ${top} రూపాయలు.`,
+      nothingToPay: 'ఇప్పుడు ఎవరికీ ఏమీ ఇవ్వాల్సింది లేదు.',
+      payAdded: (name, amt) => `రాసుకున్నాను: ${name} కు ${amt} రూపాయలు ఇవ్వాలి.`,
+      payDone: (name) => `సరే, ${name} కు డబ్బు ఇచ్చేశారు.`,
+      payNeed: 'పేరు, మొత్తం చెప్పండి, ఉదా. “గుప్తాకు 5000 ఇవ్వాలి”.',
+    },
+  },
+  kn: {
+    toPay: 'ಕೊಡಬೇಕಾದದ್ದು (ಸಪ್ಲೈಯರ್)', payLine: (c) => `${c} ಸಪ್ಲೈಯರ್‌ಗಳಿಗೆ ಕೊಡಬೇಕು`, nothingToPay: 'ಯಾರಿಗೂ ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ',
+    addPayable: 'ಸೇರಿಸಿ', markPaidShort: 'ಕೊಟ್ಟಾಯಿತು', payableTitle: 'ಕೊಡಬೇಕಾದ ಹಣ', supplierName: 'ಸಪ್ಲೈಯರ್ ಹೆಸರು', amountRs: 'ಮೊತ್ತ ₹',
+    payHint: 'ಅಥವಾ ಹೇಳಿ: “ಗುಪ್ತಾಗೆ 5000 ಕೊಡಬೇಕು”',
+    say: {
+      toPay: (amt, n, name, top) => `ನೀವು ${n} ಸಪ್ಲೈಯರ್‌ಗಳಿಗೆ ${amt} ರೂಪಾಯಿ ಕೊಡಬೇಕು. ಹೆಚ್ಚು ${name} ಅವರಿಗೆ: ${top} ರೂಪಾಯಿ.`,
+      nothingToPay: 'ಈಗ ಯಾರಿಗೂ ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ.',
+      payAdded: (name, amt) => `ಬರೆದುಕೊಂಡೆ: ${name} ಅವರಿಗೆ ${amt} ರೂಪಾಯಿ ಕೊಡಬೇಕು.`,
+      payDone: (name) => `ಸರಿ, ${name} ಅವರಿಗೆ ಹಣ ಕೊಟ್ಟಾಯಿತು.`,
+      payNeed: 'ಹೆಸರು ಮತ್ತು ಮೊತ್ತ ಹೇಳಿ, ಉದಾ. “ಗುಪ್ತಾಗೆ 5000 ಕೊಡಬೇಕು”.',
+    },
+  },
+  ml: {
+    toPay: 'കൊടുക്കാനുള്ളത് (സപ്ലയർ)', payLine: (c) => `${c} സപ്ലയർമാർക്ക് കൊടുക്കണം`, nothingToPay: 'ആർക്കും ഒന്നും കൊടുക്കാനില്ല',
+    addPayable: 'ചേർക്കുക', markPaidShort: 'കൊടുത്തു', payableTitle: 'കൊടുക്കാനുള്ള പണം', supplierName: 'സപ്ലയറുടെ പേര്', amountRs: 'തുക ₹',
+    payHint: 'അല്ലെങ്കിൽ പറയൂ: “ഗുപ്തയ്ക്ക് 5000 കൊടുക്കണം”',
+    say: {
+      toPay: (amt, n, name, top) => `നിങ്ങൾ ${n} സപ്ലയർമാർക്ക് ${amt} രൂപ കൊടുക്കണം. കൂടുതൽ ${name}-ന്: ${top} രൂപ.`,
+      nothingToPay: 'ഇപ്പോൾ ആർക്കും ഒന്നും കൊടുക്കാനില്ല.',
+      payAdded: (name, amt) => `കുറിച്ചു: ${name}-ന് ${amt} രൂപ കൊടുക്കണം.`,
+      payDone: (name) => `ശരി, ${name}-ന് പണം കൊടുത്തു.`,
+      payNeed: 'പേരും തുകയും പറയൂ, ഉദാ. “ഗുപ്തയ്ക്ക് 5000 കൊടുക്കണം”.',
+    },
+  },
+  or: {
+    toPay: 'ଦେବାକୁ ବାକି (ସପ୍ଲାୟର)', payLine: (c) => `${c} ସପ୍ଲାୟରଙ୍କୁ ଦେବାକୁ`, nothingToPay: 'କାହାକୁ କିଛି ଦେବାକୁ ନାହିଁ',
+    addPayable: 'ଯୋଡନ୍ତୁ', markPaidShort: 'ଦେଇଦେଲି', payableTitle: 'ଦେବାକୁ ଥିବା ଟଙ୍କା', supplierName: 'ସପ୍ଲାୟରଙ୍କ ନାମ', amountRs: 'ଟଙ୍କା ₹',
+    payHint: 'କିମ୍ବା କୁହନ୍ତୁ: “ଗୁପ୍ତାଙ୍କୁ 5000 ଦେବାକୁ ଅଛି”',
+    say: {
+      toPay: (amt, n, name, top) => `ଆପଣ ${n} ସପ୍ଲାୟରଙ୍କୁ ${amt} ଟଙ୍କା ଦେବାକୁ ଅଛି। ସବୁଠୁ ଅଧିକ ${name}ଙ୍କୁ: ${top} ଟଙ୍କା।`,
+      nothingToPay: 'ଏବେ କାହାକୁ କିଛି ଦେବାକୁ ନାହିଁ।',
+      payAdded: (name, amt) => `ଲେଖିଲି: ${name}ଙ୍କୁ ${amt} ଟଙ୍କା ଦେବାକୁ ଅଛି।`,
+      payDone: (name) => `ଠିକ ଅଛି, ${name}ଙ୍କୁ ଟଙ୍କା ଦିଆଗଲା।`,
+      payNeed: 'ନାମ ଓ ଟଙ୍କା କୁହନ୍ତୁ, ଯେପରି “ଗୁପ୍ତାଙ୍କୁ 5000 ଦେବାକୁ ଅଛି”।',
+    },
+  },
+};
+for (const [code, { say, ...strings }] of Object.entries(PAY)) {
+  Object.assign(LOCALES[code], strings);
+  Object.assign(LOCALES[code].say, say);
+}

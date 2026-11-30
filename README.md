@@ -30,6 +30,8 @@ Tests run in the browser at http://localhost:3000/tests.html.
 - Makes an A4 invoice PDF, a UPI QR code and a WhatsApp message for each bill.
 - Tracks udhaar (credit). Say "Sharma ka paisa baaki" to keep a bill unpaid, "paisa aa gaya" when
   it's paid, or ask "kiska paisa baaki hai?". One tap sends a WhatsApp reminder with a UPI link.
+- Tracks what the shop owes suppliers. Say "Gupta ko 5000 dene hain" to add it, "Gupta ko de diya"
+  when it's paid, or ask "kisko kitna dena hai?". Home shows "To collect" and "To pay" side by side.
 - Bills tab lists every bill, with search, date and unpaid filters, and CSV export.
 - Store Stats shows the week's sales and top items, and answers questions like
   "how many pipes sold this week?"
@@ -67,7 +69,7 @@ src/parser.js                            speech text -> bill
 src/nlp.js, src/script.js, src/lexicon.js  language handling
 src/gst.js                               tax calculations
 src/history.js                           bill history and CSV export
-src/dues.js                              udhaar: unpaid bills, voice commands, reminders
+src/dues.js                              to collect / to pay: voice commands, totals, reminders
 src/stats.js                             weekly stats
 src/qr.js, src/pdf.js, src/invoice.js    QR code and invoice PDF
 src/locales.js                           text in all 11 languages

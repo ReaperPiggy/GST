@@ -141,8 +141,16 @@ export const DUE_WORDS = new Set(words(`
   udhar udhaar udhari udhaari baki baaki baqi bakki baakki pakki katan kadan appu credit unpaid pending due dues
 `));
 
+// "I have to pay" verbs (the shop owes a supplier), as transliterated: देने / देना, चुकाना, भरना;
+// দিতে (bn), द्यायचे / देणे (mr), આપવાના / ચૂકવવાના (gu), ਦੇਣੇ (pa), கொடுக்கணும் (ta), ఇవ్వాలి / కట్టాలి (te),
+// ಕೊಡಬೇಕು (kn), കൊടുക്കണം (ml), ଦେବାକୁ (or).
+export const OWE_WORDS = new Set(words(`
+  dena dene deni chukana chukane chukani bharna bharne lautana lotana dite dyayche dyayache apvana chookavvana
+  kotukkanum kotukk ivvali kattali kodbeku kodbekagide kotukkanan kotukkanunt debaku
+`));
+
 // Words that never form part of an item or a customer name.
-export const FILLERS = new Set([...words(`
+export const FILLERS = new Set([...OWE_WORDS, ...words(`
   bill banao bana banado banaiye banaye banana invoice naya nayi order please plz pls ji bhai bhaiya
   sir madam hai hain tha the ka ki ke se pe par me mein main wala wale wali waale vala vale lagao laga
   lagana lagega lagaye lagaiye lage lagake dena dijiye dedo kar karo kare karein karna kijiye kijie karke
@@ -364,7 +372,7 @@ export const SUFFIXES = {
   bn: ['के'],
   mr: ['ला', 'ना'],
   gu: ['ने'],
-  ta: ['ुक्कु', 'क्कु', 'कु'],
+  ta: ['वुक्कु', 'ुक्कु', 'क्कु', 'कु'],
   te: ['कि', 'कु'],
   kn: ['क्कॆ', 'गॆ'],
   ml: ['िन्', 'क्क्', 'न्'],

@@ -8,8 +8,11 @@ import { parseOrder, interpretCommand, isStatsQuestion, scoreOrder, hsnFor } fro
 import { computeTotals, inr, num, isValidUpi } from './gst.js';
 import {
   loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay, memory, setPaid,
+  allPayables, addPayable,
 } from './store.js';
-import { duesIntent, billsForName, duesSummary, reminderText, isUnpaid } from './dues.js';
+import {
+  duesIntent, billsForName, duesSummary, reminderText, isUnpaid, payIntent, payablesForName, payablesSummary,
+} from './dues.js';
 import { cue } from './feedback.js';
 import { checkAI, aiStatus, aiParse } from './ai.js';
 import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
@@ -251,11 +254,82 @@ function handleUtterance(raw, mode, alts = [raw]) {
   if (!text) return;
   if ((state.view === 'confirm' || state.view === 'edit') && state.draft) { handleCommand(text); return; }
   if (interpretCommand(text, { items: [] }, null, lang()).action === 'rerecord') { startListening('order'); return; }
+  // Money the shop owes ("Gupta ko 5000 dene hain") — unless it's really an order ("… 50 pipe dena hai …")
+  const pay = payIntent(text, lang());
+  if (pay && !hasNamedItem(text) && handlePay(pay, text)) return;
   const dues = duesIntent(text, lang());
   if (dues === 'ask') { answerDues(); return; }
+  // "Ashirvad ka paisa chuka diya": if the name is a supplier, it's money we paid out
+  if (dues === 'paid' && state.view !== 'done' && handlePay({ action: 'paid' }, text)) return;
   if (dues && !looksLikeOrder(text)) { markDues(dues, text); return; }
   if (isStatsQuestion(text, lang()) || (mode === 'stats' && !looksLikeOrder(text))) { answerStats(text); return; }
   newOrder(text, alts);
+}
+
+const hasNamedItem = (text) => parseOrder(text, lang()).items.some((it) => it.name && it.qty != null);
+
+// --- to pay (the shop owes suppliers) ----------------------------------------
+/** Handle "Gupta ko 5000 dene hain" / "Gupta ko de diya" / "kisko kitna dena hai?". Returns false if not ours. */
+function handlePay(p, text) {
+  const list = allPayables();
+  if (p.action === 'ask') {
+    const s = payablesSummary(list);
+    const top = s.suppliers[0];
+    talk(s.count
+      ? line((tt) => tt('say.toPay', inr(s.total), s.suppliers.length, top.name, inr(top.total)))
+      : line((tt) => tt('say.nothingToPay')));
+    state.tab = 'home';
+    state.view = 'home';
+    render();
+    return true;
+  }
+  if (p.action === 'paid') {
+    const hit = payablesForName(list, text, lang());
+    if (!hit) return false; // not a supplier — let the customer side handle it
+    hit.items.forEach((x) => setPaid(x.id, true));
+    cue('success', feedbackOn());
+    talk(line((tt) => tt('say.payDone', hit.name)));
+    state.tab = 'home';
+    state.view = 'home';
+    render();
+    return true;
+  }
+  // add: reuse a known supplier's full name ("Ashirvad" → "Ashirvad Pipes Depot")
+  const known = payablesForName(list, text, lang());
+  const name = known ? known.name : p.name;
+  if (!p.amount || !name) {
+    state.sheet = { type: 'payable', name: name || '', amount: p.amount || '' };
+    talk(line((tt) => tt('say.payNeed')));
+    render();
+    return true;
+  }
+  addPayable({ name, amount: p.amount });
+  cue('success', feedbackOn());
+  talk(line((tt) => tt('say.payAdded', name, inr(p.amount))));
+  state.tab = 'home';
+  state.view = 'home';
+  render();
+  return true;
+}
+
+function markSupplierPaid(name) {
+  const s = payablesSummary(allPayables()).suppliers.find((x) => x.name === name);
+  if (!s) return;
+  s.items.forEach((p) => setPaid(p.id, true));
+  cue('success', feedbackOn());
+  toast(t('say.payDone', s.name));
+  render();
+}
+
+function savePayable() {
+  const name = document.getElementById('pa-name').value.trim();
+  const amount = parseNum(document.getElementById('pa-amt').value);
+  if (!name || !amount || amount <= 0) { toast(t('say.payNeed')); return; }
+  addPayable({ name, amount });
+  state.sheet = null;
+  cue('success', feedbackOn());
+  toast(t('say.payAdded', name, inr(amount)));
+  render();
 }
 
 // --- udhaar (credit) --------------------------------------------------------
@@ -644,6 +718,14 @@ function viewHome() {
       <ul class="dues-list">${dues.customers.slice(0, 3).map((c) => `<li><span class="who"><b>${esc(c.name)}</b><small>${esc(t('bills', c.bills.length))}</small></span>
         <b class="amt">${rs(c.total)}</b><button class="btn ghost sm" data-act="remind" data-name="${esc(c.name)}">${icon('chat')} ${esc(t('remind'))}</button></li>`).join('')}</ul>
     </div>` : '';
+  const pays = payablesSummary(allPayables());
+  const payCard = `<div class="card dues-card pay-card">
+      <div class="dues-head"><div><span class="eyebrow">${icon('wallet')} ${esc(t('toPay'))}</span><div class="mid">${rs(pays.total)}</div>
+        <small>${esc(pays.count ? t('payLine', pays.suppliers.length) : t('nothingToPay'))}</small></div>
+        <button class="link" data-act="pay-add">${icon('plus')} ${esc(t('addPayable'))}</button></div>
+      ${pays.count ? `<ul class="dues-list">${pays.suppliers.slice(0, 3).map((s) => `<li><span class="who"><b>${esc(s.name)}</b><small>${when(s.items[0].date)}</small></span>
+        <b class="amt">${rs(s.total)}</b><button class="btn ghost sm" data-act="pay-done" data-name="${esc(s.name)}">${icon('check')} ${esc(t('markPaidShort'))}</button></li>`).join('')}</ul>` : ''}
+    </div>`;
   return `<section class="screen">
     ${needsSetup ? `<button class="banner" data-act="settings">${icon('alert')}<span><b>${esc(t('setupTitle'))}</b><small>${esc(t('setupBody'))}</small></span><em>${esc(t('setupBtn'))}</em></button>` : ''}
     ${state.draft ? `<button class="banner draft" data-act="resume">${icon('pencil')}<span><b>${esc(t('draftTitle'))}${state.draft.customer ? `: ${esc(state.draft.customer)}` : ''}</b><small>${esc(t('draftBody'))}</small></span><em>${esc(t('draftBtn'))}</em></button>` : ''}
@@ -652,6 +734,7 @@ function viewHome() {
       <div class="hero-side"><span class="eyebrow">${esc(t('thisWeek'))}</span><div class="mid">${rs(week.revenue)}</div><span class="sub">${esc(t('bills', week.bills))}</span></div>
     </div>
     ${duesCard}
+    ${payCard}
     <div class="card hint">
       <span class="eyebrow">${icon('mic')} ${esc(t('hintTitle'))}</span>
       <p class="quote">${esc(t('hintExample'))}</p>
@@ -1032,11 +1115,24 @@ function settingsSheet() {
   </div>`);
 }
 
+function payableSheet() {
+  const s = state.sheet;
+  const known = [...new Set(allPayables().map((p) => p.name))];
+  return sheetWrap(esc(t('payableTitle')), `<div class="form">
+    <label class="fld"><span>${esc(t('supplierName'))}</span><input id="pa-name" value="${esc(s.name)}" autocomplete="off" list="pa-list" enterkeyhint="next"></label>
+    <datalist id="pa-list">${known.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+    <label class="fld"><span>${esc(t('amountRs'))}</span><input id="pa-amt" inputmode="decimal" value="${esc(s.amount)}" enterkeyhint="done"></label>
+    <p class="muted">${icon('mic')} ${esc(t('payHint'))}</p>
+    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">${esc(t('cancel'))}</button><button class="btn primary" data-act="pay-save">${icon('check')} ${esc(t('save'))}</button></div>
+  </div>`);
+}
+
 function sheet() {
   switch (state.sheet.type) {
     case 'lang': return langSheet();
     case 'settings': return settingsSheet();
     case 'type': return typeSheet();
+    case 'payable': return payableSheet();
     default: return fieldSheet();
   }
 }
@@ -1059,7 +1155,8 @@ function render() {
   document.body.classList.toggle('has-bar', (state.view === 'confirm' || state.view === 'edit') && !!state.draft);
   window.scrollTo(0, y);
   lastKey = key;
-  const focus = document.getElementById('qe') || document.getElementById('type-box');
+  const focus = document.getElementById('qe') || document.getElementById('type-box')
+    || (state.sheet?.type === 'payable' ? document.getElementById(state.sheet.name ? 'pa-amt' : 'pa-name') : null);
   if (focus) { focus.focus(); focus.select?.(); }
 }
 
@@ -1173,6 +1270,9 @@ const ACTIONS = {
   'hist-clear': () => { state.history = { q: '', period: 'all', samples: true, unpaid: false }; render(); },
   'dues-open': () => { state.tab = 'bills'; state.view = 'home'; state.history = { ...state.history, unpaid: true, period: 'all' }; render(); },
   remind: (el) => remindCustomer(el.dataset.name),
+  'pay-add': () => { state.sheet = { type: 'payable', name: '', amount: '' }; render(); },
+  'pay-save': savePayable,
+  'pay-done': (el) => markSupplierPaid(el.dataset.name),
   'mark-paid': () => setInvoicePaid(true),
   'mark-unpaid': () => setInvoicePaid(false),
   'pay-now': () => { state.draft.unpaid = false; render(); },
@@ -1276,6 +1376,8 @@ app.addEventListener('change', (e) => {
 
 app.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'qe') { e.preventDefault(); saveQuickEdit(); }
+  if (e.key === 'Enter' && e.target.id === 'pa-name') { e.preventDefault(); document.getElementById('pa-amt').focus(); }
+  if (e.key === 'Enter' && e.target.id === 'pa-amt') { e.preventDefault(); savePayable(); }
   if (e.key === 'Enter' && e.target.id === 'type-box' && !e.shiftKey) { e.preventDefault(); ACTIONS['type-go'](); }
 });
 document.addEventListener('keydown', (e) => {

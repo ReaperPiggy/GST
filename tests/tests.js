@@ -11,7 +11,9 @@ import { pickVoice } from '../src/voice.js';
 import { LOCALES } from '../src/locales.js';
 import { tIn, LANG_CODES } from '../src/i18n.js';
 import { filterBills, groupByDay, sumBills, billsCsv, periodStart } from '../src/history.js';
-import { duesIntent, billsForName, duesSummary, reminderText } from '../src/dues.js';
+import {
+  duesIntent, billsForName, duesSummary, reminderText, payIntent, payablesForName, payablesSummary,
+} from '../src/dues.js';
 
 const results = [];
 function test(name, fn) {
@@ -278,6 +280,43 @@ test('Udhaar reminder has the amount, bill no. and a UPI link', () => {
   const cust = duesSummary(hBills(), settings).customers[0];
   const msg = reminderText(cust, settings, (k, ...a) => tIn('en', k, ...a));
   eq(['₹16,992', 'BB/26-27/0033', 'upi://pay?pa=mera.store%40okaxis', 'am=16992.00'].filter((x) => !msg.includes(x)), [], msg);
+});
+
+// --- to pay (the shop owes suppliers) -------------------------------------------------------
+test('To pay: "I owe" is told apart from "they owe me"', () => {
+  eq(payIntent('Gupta ko 5000 dene hain', 'hi'), { action: 'add', amount: 5000, name: 'Gupta' });
+  eq(payIntent('गुप्ता को पाँच हज़ार देने हैं', 'hi'), { action: 'add', amount: 5000, name: 'Gupta' });
+  eq(payIntent('I owe Ashirvad Pipes 12500', 'en'), { action: 'add', amount: 12500, name: 'Ashirvad Pipes' });
+  eq(payIntent('Gupta ka udhaar chukana hai', 'hi'), { action: 'add', amount: null, name: 'Gupta' }, 'udhaar + chukana = I owe');
+  eq(['kisko kitna dena hai', 'who do I owe'].map((s) => payIntent(s, 'hi').action), ['ask', 'ask']);
+  eq(payIntent('Gupta ko de diya', 'hi'), { action: 'paid' });
+  eq(['Sharma ka paisa baaki', 'who owes me money', 'Patel ka paisa aa gaya'].map((s) => payIntent(s, 'hi')), [null, null, null], 'collect side untouched');
+});
+test('To pay in regional languages', () => {
+  const said = [['ಗುಪ್ತಾಗೆ 5000 ಕೊಡಬೇಕು', 'kn'], ['గుప్తాకు 5000 ఇవ్వాలి', 'te'], ['গুপ্তাকে 5000 দিতে হবে', 'bn'], ['குப்தாவுக்கு 5000 கொடுக்கணும்', 'ta']];
+  eq(said.map(([s, l]) => payIntent(s, l)), [
+    { action: 'add', amount: 5000, name: 'Gupta' }, { action: 'add', amount: 5000, name: 'Gupta' },
+    { action: 'add', amount: 5000, name: 'Gupta' }, { action: 'add', amount: 5000, name: 'Kupta' }, // Tamil script has no "g"
+  ]);
+});
+test('To pay: an order with "dena" is still an order', () => {
+  const o = parseOrder('Sharma Traders ko 50 pipe dena hai 360 each', 'hi');
+  eq([o.customer, o.items.map((i) => [i.name, i.qty, i.rate])], ['Sharma Traders', [['Pipe', 50, 360]]]);
+  eq(parseOrder('Gupta ko 5000 dene hain', 'hi').items.filter((i) => i.name), [], 'no fake item called "Dene"');
+});
+test('To pay: totals by supplier and paying by name', () => {
+  const list = [
+    { id: 'a', name: 'Gupta', amount: 5000, date: '2026-11-29T10:00:00Z', paid: false },
+    { id: 'b', name: 'Ashirvad Pipes Depot', amount: 12500, date: '2026-11-28T10:00:00Z', paid: false },
+    { id: 'c', name: 'Gupta', amount: 1500, date: '2026-11-27T10:00:00Z', paid: false },
+    { id: 'd', name: 'Gupta', amount: 900, date: '2026-11-20T10:00:00Z', paid: true },
+  ];
+  const s = payablesSummary(list);
+  eq([s.total, s.count, s.suppliers.map((x) => [x.name, x.total])], [19000, 3, [['Ashirvad Pipes Depot', 12500], ['Gupta', 6500]]]);
+  const hit = payablesForName(list, 'Gupta ko de diya', 'hi');
+  eq([hit.name, hit.items.map((x) => x.id)], ['Gupta', ['a', 'c']]);
+  eq(payablesForName(list, 'Ashirvad ka paisa chuka diya', 'hi').name, 'Ashirvad Pipes Depot');
+  eq(payablesForName(list, 'Patel ka paisa aa gaya', 'hi'), null, 'a customer, not a supplier');
 });
 
 // --- female voice per language ------------------------------------------------------------

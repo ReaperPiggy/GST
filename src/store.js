@@ -5,7 +5,8 @@ import { computeTotals, fyLabel } from './gst.js';
 const KEY_SETTINGS = 'bolbill.settings.v1';
 const KEY_INVOICES = 'bolbill.invoices.v1';
 const KEY_SEQ = 'bolbill.seq.v1';
-const KEY_PAID = 'bolbill.paid.v1'; // { [invoiceId]: true | false } — payment status the shop changed
+const KEY_PAID = 'bolbill.paid.v1'; // { [id]: true | false } — payment status the shop changed (bills and payables)
+const KEY_PAYABLES = 'bolbill.payables.v1'; // money the shop owes suppliers
 
 export const DEFAULT_SETTINGS = {
   shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', uiLang: '', speak: true, sounds: true,
@@ -78,7 +79,36 @@ export function allInvoices(now = new Date()) {
     .sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
-/** Mark a bill paid (true) or on udhaar (false). */
+// Sample supplier dues, so the "To pay" card has something to show on first run.
+const MOCK_PAYABLES = [
+  // daysAgo, id, supplier, amount
+  [4, 'mock-p1', 'Ashirvad Pipes Depot', 12500],
+  [2, 'mock-p2', 'Bharat Paints Wholesale', 4200],
+];
+
+/** Money the shop owes (own entries + samples), newest first, with paid status applied. */
+export function allPayables(now = new Date()) {
+  const paid = read(KEY_PAID, {});
+  const mocks = MOCK_PAYABLES.map(([ago, id, name, amount]) => {
+    const d = startOfDay(now);
+    d.setDate(d.getDate() - ago);
+    d.setHours(11);
+    return { id, name, amount, date: d.toISOString(), paid: false, mock: true };
+  });
+  return [...read(KEY_PAYABLES, []), ...mocks]
+    .map((p) => (p.id in paid ? { ...p, paid: paid[p.id] } : p))
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+}
+
+export function addPayable({ name, amount }, now = new Date()) {
+  const p = { id: `pay-${now.getTime()}`, name: String(name).trim(), amount: Number(amount), date: now.toISOString(), paid: false };
+  const list = read(KEY_PAYABLES, []);
+  list.unshift(p);
+  write(KEY_PAYABLES, list);
+  return p;
+}
+
+/** Mark a bill or a payable paid (true) or unpaid (false). */
 export function setPaid(id, isPaid) {
   const paid = read(KEY_PAID, {});
   paid[id] = !!isPaid;
@@ -139,7 +169,7 @@ export function memory(invoices) {
 }
 
 export function resetDemo() {
-  try { [KEY_INVOICES, KEY_SEQ, KEY_PAID].forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
+  try { [KEY_INVOICES, KEY_SEQ, KEY_PAID, KEY_PAYABLES].forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
 }
 
 /** Seller state at the time of billing (mock bills follow the current setting). */

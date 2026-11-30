@@ -775,3 +775,19 @@ const EXTRA = {
   or: { confirmShort: 'ବିଲ୍ କରନ୍ତୁ', toFill: (n) => `${n} ବାକି`, lastPrice: 'ପୂର୍ବ ଦର', returning: 'ପୁରୁଣା ଗ୍ରାହକ', didYouMean: 'ଆପଣ କହୁଛନ୍ତି କି', recentCustomers: 'ସାମ୍ପ୍ରତିକ ଗ୍ରାହକ', soundsVibration: 'ଶବ୍ଦ ଓ କମ୍ପନ' },
 };
 for (const [code, strings] of Object.entries(EXTRA)) Object.assign(LOCALES[code], strings);
+
+// AI understanding (optional service).
+const AI = {
+  en: { aiChecking: 'AI is checking…', aiChecked: 'Checked by AI', aiLabel: 'AI understanding', aiOn: 'On', aiKey: 'Off — API key not set on the server', aiOff: 'Off — AI service not running' },
+  hi: { aiChecking: 'AI जाँच रहा है…', aiChecked: 'AI ने जाँचा', aiLabel: 'AI समझ', aiOn: 'चालू', aiKey: 'बंद — सर्वर पर API key नहीं है', aiOff: 'बंद — AI सेवा नहीं चल रही' },
+  bn: { aiChecking: 'AI যাচাই করছে…', aiChecked: 'AI যাচাই করেছে', aiLabel: 'AI বোঝাপড়া', aiOn: 'চালু', aiKey: 'বন্ধ — সার্ভারে API key নেই', aiOff: 'বন্ধ — AI পরিষেবা চলছে না' },
+  mr: { aiChecking: 'AI तपासत आहे…', aiChecked: 'AI ने तपासले', aiLabel: 'AI समज', aiOn: 'चालू', aiKey: 'बंद — सर्व्हरवर API key नाही', aiOff: 'बंद — AI सेवा चालू नाही' },
+  gu: { aiChecking: 'AI તપાસી રહ્યું છે…', aiChecked: 'AI એ તપાસ્યું', aiLabel: 'AI સમજ', aiOn: 'ચાલુ', aiKey: 'બંધ — સર્વર પર API key નથી', aiOff: 'બંધ — AI સેવા ચાલુ નથી' },
+  pa: { aiChecking: 'AI ਜਾਂਚ ਰਹੀ ਹੈ…', aiChecked: 'AI ਨੇ ਜਾਂਚਿਆ', aiLabel: 'AI ਸਮਝ', aiOn: 'ਚਾਲੂ', aiKey: 'ਬੰਦ — ਸਰਵਰ ’ਤੇ API key ਨਹੀਂ', aiOff: 'ਬੰਦ — AI ਸੇਵਾ ਨਹੀਂ ਚੱਲ ਰਹੀ' },
+  ta: { aiChecking: 'AI சரிபார்க்கிறது…', aiChecked: 'AI சரிபார்த்தது', aiLabel: 'AI புரிதல்', aiOn: 'இயக்கத்தில்', aiKey: 'அணைப்பு — சர்வரில் API key இல்லை', aiOff: 'அணைப்பு — AI சேவை இயங்கவில்லை' },
+  te: { aiChecking: 'AI తనిఖీ చేస్తోంది…', aiChecked: 'AI తనిఖీ చేసింది', aiLabel: 'AI అవగాహన', aiOn: 'ఆన్', aiKey: 'ఆఫ్ — సర్వర్‌లో API key లేదు', aiOff: 'ఆఫ్ — AI సేవ నడవడం లేదు' },
+  kn: { aiChecking: 'AI ಪರಿಶೀಲಿಸುತ್ತಿದೆ…', aiChecked: 'AI ಪರಿಶೀಲಿಸಿದೆ', aiLabel: 'AI ತಿಳುವಳಿಕೆ', aiOn: 'ಆನ್', aiKey: 'ಆಫ್ — ಸರ್ವರ್‌ನಲ್ಲಿ API key ಇಲ್ಲ', aiOff: 'ಆಫ್ — AI ಸೇವೆ ನಡೆಯುತ್ತಿಲ್ಲ' },
+  ml: { aiChecking: 'AI പരിശോധിക്കുന്നു…', aiChecked: 'AI പരിശോധിച്ചു', aiLabel: 'AI ധാരണ', aiOn: 'ഓൺ', aiKey: 'ഓഫ് — സർവറിൽ API key ഇല്ല', aiOff: 'ഓഫ് — AI സേവനം പ്രവർത്തിക്കുന്നില്ല' },
+  or: { aiChecking: 'AI ଯାଞ୍ଚ କରୁଛି…', aiChecked: 'AI ଯାଞ୍ଚ କଲା', aiLabel: 'AI ବୁଝାମଣା', aiOn: 'ଚାଲୁ', aiKey: 'ବନ୍ଦ — ସର୍ଭରରେ API key ନାହିଁ', aiOff: 'ବନ୍ଦ — AI ସେବା ଚାଲୁନାହିଁ' },
+};
+for (const [code, strings] of Object.entries(AI)) Object.assign(LOCALES[code], strings);

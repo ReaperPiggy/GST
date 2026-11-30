@@ -23,9 +23,31 @@ docker compose up --build
 Open **http://localhost:3000**. No `.env` needed (see `.env.example` to change the port).
 Without Docker, any static server works, e.g. `python -m http.server 3000`.
 
-Test suite (runs in the browser, no tooling): **http://localhost:3000/tests.html** — 64 tests:
+Test suite (runs in the browser, no tooling): **http://localhost:3000/tests.html** — 65 tests:
 parser, Hindi number words, edit commands, every language's example phrases, female-voice choice,
-GST maths, weekly stats, QR and PDF structure.
+remembered prices/customers, GST maths, weekly stats, QR and PDF structure.
+
+### Optional: AI understanding (Claude)
+
+Off by default — the app never needs it. When switched on, every spoken order is also sent to
+Claude, which returns the bill fields as validated JSON. It copes with any phrasing, number words in
+any language, mis-heard words and mixed languages. The built-in parser fills the card instantly, the
+card shows *“AI is checking…”*, and the AI's answer refines it (an edit made meanwhile always wins).
+If the service, the key or the network is missing, the app silently keeps its own parse.
+
+```bash
+cp .env.example .env          # then set ANTHROPIC_API_KEY=... in .env
+docker compose --profile ai up --build
+```
+
+Without Docker: `pip install -r ai/requirements.txt`, set `ANTHROPIC_API_KEY`, then
+`python ai/server.py --static .` and open http://localhost:3000 (serves the app + AI, this PC only).
+
+- Model: `claude-opus-5-5` by default (`AI_MODEL` in `.env`), low effort for speed, structured JSON
+  output, server-side refusal fallback enabled. The API key stays on the server (`ai/` service behind
+  nginx `/api/`); requests are size- and rate-limited, and order text is never logged.
+- Privacy: with AI on, what the shopkeeper says is sent to Anthropic's API to be understood.
+- Settings shows whether AI understanding is on.
 
 ### Voice needs
 - **Chrome or Edge** (desktop or Android) for speech recognition. Safari 14.5+ also works.
@@ -96,7 +118,10 @@ src/parser.js         order / edit-command / stats-question understanding
 src/gst.js            CGST/SGST/IGST maths, ₹ formatting, amount in words, UPI link
 src/store.js          localStorage + mock bills (dates relative to today)
 src/stats.js          weekly summary + stats answers
-src/voice.js          Web Speech API + female voice selection for speechSynthesis
+src/voice.js          Web Speech API + female voice selection + live mic level
+src/feedback.js       start/stop/success tones + vibration
+src/ai.js             optional AI understanding client (instant local parse, AI refines)
+ai/server.py          optional AI service: Claude (Anthropic Python SDK), structured JSON output
 src/qr.js             QR encoder (ISO 18004, byte mode, level M) — no library
 src/pdf.js            minimal PDF 1.4 writer — no library
 src/invoice.js        GST tax-invoice layout, WhatsApp text

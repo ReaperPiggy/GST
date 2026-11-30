@@ -71,9 +71,3 @@ src/locales.js                           text in all 11 languages
 ai/server.py                             optional Claude service
 tests/                                   browser test suite
 ```
-
-## Limitations
-
-- One GST rate per bill.
-- Bills are saved in the browser, so they don't sync between devices.
-- Customer names said in a regional script show up in English letters on the PDF.

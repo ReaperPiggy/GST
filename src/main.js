@@ -10,6 +10,7 @@ import {
   loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay, memory,
 } from './store.js';
 import { cue } from './feedback.js';
+import { checkAI, aiStatus, aiParse } from './ai.js';
 import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
 import { filterBills, groupByDay, sumBills, billsCsv } from './history.js';
 import { buildInvoicePdf, shareText, paymentLink, shopName } from './invoice.js';
@@ -183,6 +184,7 @@ function talk(l) {
 
 /** Re-check the draft after any change; speak a read-back or the next follow-up question. */
 function refreshDraft({ speakMode = null, changes = [] } = {}) {
+  draftRev += 1;
   const miss = missingFields(state.draft);
   state.awaiting = miss[0] || null;
   if (speakMode === 'readback') {
@@ -252,19 +254,60 @@ function handleUtterance(raw, mode, alts = [raw]) {
   newOrder(text, alts);
 }
 
-function newOrder(text, alts) {
+let draftRev = 0; // bumps on every draft change, so a late AI answer never overwrites an edit
+
+function notUnderstood(text) {
+  cue('error', feedbackOn());
+  talk(line((tt) => tt('say.notUnderstood')));
+  toast(t('notUnderstoodToast', text));
+  render();
+}
+
+async function newOrder(text, alts) {
   const parsed = [...new Set([text, ...(alts || [])])].filter(Boolean).map((x) => parseOrder(x, lang()));
   const best = parsed.reduce((a, b) => (scoreOrder(b) > scoreOrder(a) ? b : a));
-  if (!best.customer && !best.items.length && best.gstRate == null) {
-    talk(line((tt) => tt('say.notUnderstood')));
-    toast(t('notUnderstoodToast', text));
+  best.transcript = text;
+  const localEmpty = !best.customer && !best.items.length && best.gstRate == null;
+  const useAI = aiStatus() === 'on';
+  if (localEmpty && !useAI) { notUnderstood(text); return; }
+  state.draft = draftFrom(best);
+  state.view = 'confirm';
+  if (!useAI) { refreshDraft({ speakMode: 'readback' }); return; }
+
+  // Show the instant local parse, let the AI refine it, then read the bill back once.
+  const draft = state.draft;
+  draft.aiChecking = true;
+  const rev = ++draftRev;
+  render();
+  const ai = await aiParse(text, lang(), settings.homeState);
+  if (state.draft !== draft) return; // confirmed or discarded meanwhile
+  if (rev !== draftRev) { // the shopkeeper edited meanwhile - their version wins
+    draft.aiChecking = false;
     render();
     return;
   }
-  best.transcript = text;
-  state.draft = draftFrom(best);
-  state.view = 'confirm';
+  if (ai && (ai.customer || ai.items.length)) {
+    state.draft = mergeAI(draft, ai);
+  } else {
+    draft.aiChecking = false;
+    if (localEmpty) { discardDraft(); notUnderstood(text); return; }
+  }
   refreshDraft({ speakMode: 'readback' });
+}
+
+/** AI fields win where present; the local parse fills any gaps; memory fills prices / states. */
+function mergeAI(local, ai) {
+  const d = draftFrom({
+    customer: ai.customer || local.customer,
+    customerState: ai.customerState || (local.stateLocked ? local.customerState : null),
+    inter: ai.inter || local.needState,
+    gstRate: ai.gstRate ?? local.gstRate,
+    items: ai.items.length ? ai.items : local.items.map((it) => ({ ...it, rate: it.rateFromMemory ? null : it.rate })),
+    transcript: local.transcript,
+  });
+  d.lastHeard = local.lastHeard;
+  d.aiChecked = true;
+  return d;
 }
 
 function handleCommand(text) {
@@ -698,7 +741,9 @@ function viewConfirm() {
 
   return `<section class="screen confirm">
     <div class="confirm-head">
-      <div><span class="eyebrow">${esc(t('step2'))}</span><h2>${esc(t('billSummary'))}</h2></div>
+      <div><span class="eyebrow">${esc(t('step2'))}</span><h2>${esc(t('billSummary'))}</h2>
+        ${d.aiChecking ? `<span class="ai-chip busy" role="status">${icon('spark')} ${esc(t('aiChecking'))}</span>`
+    : d.aiChecked ? `<span class="ai-chip">${icon('spark')} ${esc(t('aiChecked'))}</span>` : ''}</div>
       <button class="icon-btn" data-act="discard" aria-label="${esc(t('discard'))}">${icon('x')}</button>
     </div>
     ${state.say ? `<div class="say ${miss.length ? 'ask' : ''}">${icon('speaker')}<span>${esc(state.say.text)}</span><button class="link" data-act="replay">${esc(t('hearAgain'))}</button></div>` : ''}
@@ -896,6 +941,8 @@ function settingsSheet() {
     <label class="fld"><span>${esc(t('phone'))}</span><input id="s-phone" value="${esc(s.phone)}" inputmode="tel"></label>
     <label class="toggle"><input type="checkbox" id="s-speak" ${s.speak ? 'checked' : ''}><span>${esc(t('readBack'))}</span></label>
     <label class="toggle"><input type="checkbox" id="s-sounds" ${s.sounds !== false ? 'checked' : ''}><span>${esc(t('soundsVibration'))}</span></label>
+    <div class="ai-status ${aiStatus() === 'on' ? 'on' : ''}">${icon('spark')}<span>${esc(t('aiLabel'))}</span>
+      <b>${esc(aiStatus() === 'on' ? t('aiOn') : ['key_not_set', 'sdk_missing'].includes(aiStatus()) ? t('aiKey') : t('aiOff'))}</b></div>
     <p id="s-error" class="form-error" role="alert"></p>
     <button class="btn primary xl" data-act="settings-save">${icon('check')} ${esc(t('save'))}</button>
     <button class="link danger" data-act="reset-demo">${esc(t('resetDemo'))}</button>
@@ -1117,6 +1164,7 @@ app.addEventListener('input', (e) => {
     state.draft.stateFromMemory = false;
     state.draft.needState = false;
   } else state.draft[key] = el.value;
+  draftRev += 1;
   const tot = draftTotals(state.draft);
   const box = document.getElementById('edit-totals');
   if (box) box.outerHTML = totalsHtml(tot, 'edit-totals');
@@ -1147,3 +1195,4 @@ document.addEventListener('keydown', (e) => {
 });
 
 render();
+checkAI().then(() => { if (state.sheet?.type === 'settings') render(); });

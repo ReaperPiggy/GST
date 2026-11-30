@@ -71,6 +71,7 @@ How regional speech is understood (`src/script.js`, `src/nlp.js`, `src/lexicon.j
 | **Missing info** | The field turns **amber** and the assistant asks one short question (“How much GST should I add?” / “कितने प्रतिशत जीएसटी लगाऊँ?”) — just answer it. |
 | **Read-back** | “Sharma Traders: 50 pipe at 360 rupees each, 18% GST. Total 21,240 rupees. Shall I confirm?” — in the chosen language, with a Siri-style animated orb + caption while speaking. |
 | **PDF + Share** | A4 GST tax invoice (PDF), UPI deep link + QR, one-tap **WhatsApp** (PDF via share sheet on phones; `wa.me` + PDF download on desktop). The sale joins the stats instantly. |
+| **Bills (history)** | Every bill ever made, grouped by day with day totals. Search by customer, item, bill number or amount; filter All / Today / This week / This month; hide sample bills. Tap a bill to re-download the PDF, re-share on WhatsApp or show the UPI QR. **Export CSV** (Excel-ready, GST split per bill) for your accountant. |
 | **Store Stats** | Weekly card: total sale, items sold, bills, average bill, top-selling items, 7-day chart (with table view). Ask by voice: “How many pipes sold this week?” → *“This week, 140 pipe and 320 items in total were sold. Total sales: 68,400 rupees.”* |
 
 The mock week is tuned so that after the first demo order the stats match the brief exactly
@@ -96,6 +97,7 @@ src/parser.js         order / edit-command / stats-question understanding
 src/gst.js            CGST/SGST/IGST maths, ₹ formatting, amount in words, UPI link
 src/store.js          localStorage + mock bills (dates relative to today)
 src/stats.js          weekly summary + stats answers
+src/history.js        bill history: search, period filter, day groups, CSV export
 src/voice.js          Web Speech API + female voice selection for speechSynthesis
 src/qr.js             QR encoder (ISO 18004, byte mode, level M) — no library
 src/pdf.js            minimal PDF 1.4 writer — no library

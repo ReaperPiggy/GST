@@ -10,6 +10,7 @@ import { buildInvoicePdf } from '../src/invoice.js';
 import { pickVoice } from '../src/voice.js';
 import { LOCALES } from '../src/locales.js';
 import { tIn, LANG_CODES } from '../src/i18n.js';
+import { filterBills, groupByDay, sumBills, billsCsv, periodStart } from '../src/history.js';
 
 const results = [];
 function test(name, fn) {
@@ -204,6 +205,48 @@ test('Remembers the latest price per item and returning customers', () => {
   eq(m.customers.get('sharma traders').name, 'Sharma Traders');
   const older = memory(mockInvoices(now).sort((a, b) => new Date(b.date) - new Date(a.date)));
   eq(older.rates.get('pipe').rate, 350, 'without the demo bill, Singh Builders 2 days ago');
+});
+
+// --- bill history ------------------------------------------------------------------------
+// Fixed clock: 30 Nov 2026, 8 pm (the demo bill is made "now").
+const hNow = new Date(2026, 10, 30, 20, 0);
+const hBills = (at = hNow) => [{ ...demo, date: at.toISOString() }, ...mockInvoices(at)]
+  .sort((a, b) => new Date(b.date) - new Date(a.date));
+const names = (list) => list.map((b) => b.customer);
+test('History search: customer, item, bill no. and amount', () => {
+  const all = hBills();
+  eq(names(filterBills(all, { q: 'patel' }, settings, hNow)), ['Patel Brothers'], 'customer');
+  eq(names(filterBills(all, { q: 'PIPE' }, settings, hNow)), ['Sharma Traders', 'Singh Builders', 'Patel Brothers', 'Gupta Hardware'], 'item');
+  eq(names(filterBills(all, { q: '0039' }, settings, hNow)), ['Sharma Traders'], 'bill no');
+  eq(names(filterBills(all, { q: '₹21,240' }, settings, hNow)), ['Sharma Traders'], 'amount with ₹ and comma');
+  eq(names(filterBills(all, { q: 'singh pipe' }, settings, hNow)), ['Singh Builders'], 'all words must match');
+  eq(filterBills(all, { q: 'cement' }, settings, hNow).length, 0, 'no match');
+});
+test('History period + sample filters', () => {
+  eq(filterBills(hBills(), { period: 'today' }, settings, hNow).length, 2, 'today');
+  eq(filterBills(hBills(), { period: 'week' }, settings, hNow).length, 9, 'last 7 days');
+  eq(names(filterBills(hBills(), { samples: false }, settings, hNow)), ['Sharma Traders'], 'own bills only');
+  const dec3 = new Date(2026, 11, 3, 20, 0);
+  eq(periodStart('month', dec3).getDate(), 1, 'month starts on the 1st');
+  eq(filterBills(hBills(dec3), { period: 'month' }, settings, dec3).length, 4, 'December bills only');
+  eq(periodStart('all', hNow), null);
+});
+test('History day groups and totals', () => {
+  const g = groupByDay(hBills(), settings);
+  eq(g.length, 7, 'days');
+  eq([g[0].bills.length, g[0].total, g[0].tax], [2, 22420, 3420], 'today: demo + Mehta & Sons');
+  eq(g[2].bills.length, 1);
+  eq(sumBills(hBills(), settings), { count: 9, total: 68400, tax: 10240 }, 'matches the weekly stats');
+});
+test('History CSV export', () => {
+  const odd = { ...demo, id: 'y', no: 'BB/26-27/0040', customer: 'Rao, "Big" Stores', customerState: 'Gujarat' };
+  const csv = billsCsv([{ ...demo, date: hNow.toISOString() }, odd], settings);
+  const rows = csv.slice(1).trimEnd().split('\r\n');
+  eq(csv[0], '﻿', 'BOM for Excel');
+  eq(rows[0], 'Bill No,Date,Customer,Customer State,Place of Supply Type,Items,Taxable Value,CGST,SGST,IGST,GST %,Total,Sample');
+  eq(rows[1], 'BB/26-27/0039,2026-11-30,Sharma Traders,Maharashtra,Intra-state,Pipe x 50 pcs @ 360,18000,1620,1620,0,18,21240,no');
+  eq(rows[2].includes(',"Rao, ""Big"" Stores",Gujarat,'), true, 'comma + quotes escaped');
+  eq(rows[2].includes('Inter-state'), true, 'IGST bill');
 });
 
 // --- female voice per language ------------------------------------------------------------

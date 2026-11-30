@@ -11,7 +11,7 @@ const en = {
   setupTitle: 'One-time setup', setupBody: 'Add your UPI ID and state for the payment QR and correct GST', setupBtn: 'Set up',
   draftTitle: 'Unfinished bill', draftBody: 'Tap to finish it', draftBtn: 'Continue',
   todaySales: "Today's sales", thisWeek: 'This week',
-  billsItems: (b, i) => `${b} bills · ${i} items`, bills: (b) => `${b} bills`,
+  billsItems: (b, i) => `${b} bill${b === 1 ? '' : 's'} · ${i} item${i === 1 ? '' : 's'}`, bills: (b) => `${b} bill${b === 1 ? '' : 's'}`,
   hintTitle: 'Tap the mic below and say the whole order',
   hintExample: '“Sharma Traders, 50 pipes at 360 rupees each, 18% GST”',
   orType: 'Or type it instead', recentBills: 'Recent bills',
@@ -775,3 +775,19 @@ const EXTRA = {
   or: { confirmShort: 'ବିଲ୍ କରନ୍ତୁ', toFill: (n) => `${n} ବାକି`, lastPrice: 'ପୂର୍ବ ଦର', returning: 'ପୁରୁଣା ଗ୍ରାହକ', didYouMean: 'ଆପଣ କହୁଛନ୍ତି କି', recentCustomers: 'ସାମ୍ପ୍ରତିକ ଗ୍ରାହକ', soundsVibration: 'ଶବ୍ଦ ଓ କମ୍ପନ' },
 };
 for (const [code, strings] of Object.entries(EXTRA)) Object.assign(LOCALES[code], strings);
+
+// Strings for the bill history (Bills tab).
+const HISTORY = {
+  en: { tabHome: 'Home', allBills: 'All bills', searchBills: 'Search name, item, bill no. or amount', all: 'All', thisMonth: 'This month', seeAll: 'See all', sample: 'Sample', showSamples: 'Show sample bills', noMatch: 'No bills match', clearFilters: 'Clear filters', exportCsv: 'Export bills as CSV' },
+  hi: { tabHome: 'होम', allBills: 'सभी बिल', searchBills: 'नाम, सामान, बिल नं. या रकम खोजें', all: 'सभी', thisMonth: 'इस महीने', seeAll: 'सभी देखें', sample: 'नमूना', showSamples: 'नमूना बिल दिखाएँ', noMatch: 'कोई बिल नहीं मिला', clearFilters: 'फ़िल्टर हटाएँ', exportCsv: 'बिल CSV में डाउनलोड करें' },
+  bn: { tabHome: 'হোম', allBills: 'সব বিল', searchBills: 'নাম, জিনিস, বিল নং বা টাকা খুঁজুন', all: 'সব', thisMonth: 'এই মাস', seeAll: 'সব দেখুন', sample: 'নমুনা', showSamples: 'নমুনা বিল দেখান', noMatch: 'কোনো বিল মেলেনি', clearFilters: 'ফিল্টার মুছুন', exportCsv: 'বিল CSV-তে ডাউনলোড করুন' },
+  mr: { tabHome: 'होम', allBills: 'सर्व बिले', searchBills: 'नाव, वस्तू, बिल क्र. किंवा रक्कम शोधा', all: 'सर्व', thisMonth: 'या महिन्यात', seeAll: 'सर्व पहा', sample: 'नमुना', showSamples: 'नमुना बिले दाखवा', noMatch: 'एकही बिल जुळले नाही', clearFilters: 'फिल्टर काढा', exportCsv: 'बिले CSV मध्ये डाउनलोड करा' },
+  gu: { tabHome: 'હોમ', allBills: 'બધા બિલ', searchBills: 'નામ, વસ્તુ, બિલ નં. અથવા રકમ શોધો', all: 'બધા', thisMonth: 'આ મહિને', seeAll: 'બધા જુઓ', sample: 'નમૂનો', showSamples: 'નમૂના બિલ બતાવો', noMatch: 'કોઈ બિલ મળ્યું નહીં', clearFilters: 'ફિલ્ટર હટાવો', exportCsv: 'બિલ CSV માં ડાઉનલોડ કરો' },
+  pa: { tabHome: 'ਹੋਮ', allBills: 'ਸਾਰੇ ਬਿੱਲ', searchBills: 'ਨਾਮ, ਚੀਜ਼, ਬਿੱਲ ਨੰ. ਜਾਂ ਰਕਮ ਲੱਭੋ', all: 'ਸਾਰੇ', thisMonth: 'ਇਸ ਮਹੀਨੇ', seeAll: 'ਸਾਰੇ ਵੇਖੋ', sample: 'ਨਮੂਨਾ', showSamples: 'ਨਮੂਨਾ ਬਿੱਲ ਵਿਖਾਓ', noMatch: 'ਕੋਈ ਬਿੱਲ ਨਹੀਂ ਮਿਲਿਆ', clearFilters: 'ਫਿਲਟਰ ਹਟਾਓ', exportCsv: 'ਬਿੱਲ CSV ਵਿੱਚ ਡਾਊਨਲੋਡ ਕਰੋ' },
+  ta: { tabHome: 'முகப்பு', allBills: 'எல்லா பில்களும்', searchBills: 'பெயர், பொருள், பில் எண் அல்லது தொகை தேடுங்கள்', all: 'எல்லாம்', thisMonth: 'இந்த மாதம்', seeAll: 'எல்லாம் பார்', sample: 'மாதிரி', showSamples: 'மாதிரி பில்களைக் காட்டு', noMatch: 'பில் எதுவும் இல்லை', clearFilters: 'வடிகட்டிகளை நீக்கு', exportCsv: 'பில்களை CSV ஆக பதிவிறக்கு' },
+  te: { tabHome: 'హోమ్', allBills: 'అన్ని బిల్లులు', searchBills: 'పేరు, వస్తువు, బిల్ నం. లేదా మొత్తం వెతకండి', all: 'అన్నీ', thisMonth: 'ఈ నెల', seeAll: 'అన్నీ చూడండి', sample: 'నమూనా', showSamples: 'నమూనా బిల్లులు చూపించు', noMatch: 'ఏ బిల్లూ సరిపోలలేదు', clearFilters: 'ఫిల్టర్లు తీసివేయి', exportCsv: 'బిల్లులను CSVగా డౌన్‌లోడ్ చేయి' },
+  kn: { tabHome: 'ಮುಖಪುಟ', allBills: 'ಎಲ್ಲಾ ಬಿಲ್‌ಗಳು', searchBills: 'ಹೆಸರು, ವಸ್ತು, ಬಿಲ್ ಸಂಖ್ಯೆ ಅಥವಾ ಮೊತ್ತ ಹುಡುಕಿ', all: 'ಎಲ್ಲಾ', thisMonth: 'ಈ ತಿಂಗಳು', seeAll: 'ಎಲ್ಲಾ ನೋಡಿ', sample: 'ಮಾದರಿ', showSamples: 'ಮಾದರಿ ಬಿಲ್‌ಗಳನ್ನು ತೋರಿಸಿ', noMatch: 'ಯಾವುದೇ ಬಿಲ್ ಸಿಗಲಿಲ್ಲ', clearFilters: 'ಫಿಲ್ಟರ್ ತೆಗೆಯಿರಿ', exportCsv: 'ಬಿಲ್‌ಗಳನ್ನು CSV ಆಗಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ' },
+  ml: { tabHome: 'ഹോം', allBills: 'എല്ലാ ബില്ലുകളും', searchBills: 'പേര്, സാധനം, ബിൽ നമ്പർ അല്ലെങ്കിൽ തുക തിരയുക', all: 'എല്ലാം', thisMonth: 'ഈ മാസം', seeAll: 'എല്ലാം കാണുക', sample: 'സാമ്പിൾ', showSamples: 'സാമ്പിൾ ബില്ലുകൾ കാണിക്കുക', noMatch: 'ബില്ലുകളൊന്നും കണ്ടില്ല', clearFilters: 'ഫിൽട്ടർ നീക്കുക', exportCsv: 'ബില്ലുകൾ CSV ആയി ഡൗൺലോഡ് ചെയ്യുക' },
+  or: { tabHome: 'ହୋମ୍', allBills: 'ସବୁ ବିଲ୍', searchBills: 'ନାମ, ଜିନିଷ, ବିଲ୍ ନଂ କିମ୍ବା ଟଙ୍କା ଖୋଜନ୍ତୁ', all: 'ସବୁ', thisMonth: 'ଏହି ମାସ', seeAll: 'ସବୁ ଦେଖନ୍ତୁ', sample: 'ନମୁନା', showSamples: 'ନମୁନା ବିଲ୍ ଦେଖାନ୍ତୁ', noMatch: 'କୌଣସି ବିଲ୍ ମିଳିଲା ନାହିଁ', clearFilters: 'ଫିଲ୍ଟର୍ ହଟାନ୍ତୁ', exportCsv: 'ବିଲ୍ CSV ରେ ଡାଉନଲୋଡ୍ କରନ୍ତୁ' },
+};
+for (const [code, strings] of Object.entries(HISTORY)) Object.assign(LOCALES[code], strings);

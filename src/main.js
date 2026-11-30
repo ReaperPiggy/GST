@@ -11,6 +11,7 @@ import {
 } from './store.js';
 import { cue } from './feedback.js';
 import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
+import { filterBills, groupByDay, sumBills, billsCsv } from './history.js';
 import { buildInvoicePdf, shareText, paymentLink, shopName } from './invoice.js';
 import { qrSvg } from './qr.js';
 import { Listener, canListen, speak, stopSpeaking as stopVoice, hasVoiceFor } from './voice.js';
@@ -24,7 +25,9 @@ let settings = loadSettings();
 setLang(settings.uiLang || 'en');
 
 const state = {
-  tab: 'bills', // bills | stats
+  tab: 'home', // home | bills (history) | stats
+  history: { q: '', period: 'all', samples: true }, // bill history filters
+  scrollBack: 0,
   view: 'home', // home | confirm | edit | done
   range: 'week', // stats range: today | week
   draft: null, // bill being confirmed
@@ -492,7 +495,6 @@ function topbar() {
     <div class="top-actions">
       <button class="icon-btn" data-act="lang" aria-label="${esc(t('appLanguage'))}">${icon('globe')}</button>
       <button class="icon-btn" data-act="type" aria-label="${esc(t('typeInstead'))}">${icon('keyboard')}</button>
-      <button class="icon-btn" data-act="settings" aria-label="${esc(t('settings'))}">${icon('settings')}</button>
     </div>
   </header>`;
 }
@@ -501,14 +503,29 @@ function dock() {
   const editing = state.view === 'confirm' || state.view === 'edit';
   const label = state.listen ? t('micListening') : editing ? t('micEdit') : t('micIdle');
   const on = (x) => (state.view === 'home' && state.tab === x ? 'on' : '');
+  const tab = (v, ic, text) => `<button class="tab ${on(v)}" data-act="tab" data-v="${v}" aria-current="${on(v) ? 'page' : 'false'}">${icon(ic)}<span>${esc(text)}</span></button>`;
   return `<nav class="dock" aria-label="Main">
-    <button class="tab ${on('bills')}" data-act="tab" data-v="bills">${icon('receipt')}<span>${esc(t('tabBills'))}</span></button>
+    ${tab('home', 'home', t('tabHome'))}
+    ${tab('bills', 'receipt', t('tabBills'))}
     <div class="mic-wrap">
       <button class="mic ${state.listen ? 'live' : ''} ${state.awaiting && !state.listen ? 'attention' : ''}" data-act="mic" aria-label="${esc(label)}">${icon('mic')}</button>
       <span class="mic-label">${esc(label)}</span>
     </div>
-    <button class="tab ${on('stats')}" data-act="tab" data-v="stats">${icon('chart')}<span>${esc(t('tabStats'))}</span></button>
+    ${tab('stats', 'chart', t('tabStats'))}
+    <button class="tab" data-act="settings">${icon('settings')}<span>${esc(t('settings'))}</span></button>
   </nav>`;
+}
+
+/** One bill in a list (Home and History). Tapping it opens the bill for PDF / WhatsApp / UPI. */
+function billRow(inv) {
+  const tot = invoiceTotals(inv, settings);
+  const what = inv.items.map((it) => `${num(it.qty)} ${it.name}`).join(', ');
+  return `<li><button class="bill-row" data-act="open-inv" data-id="${esc(inv.id)}">
+      <span class="avatar ${avatarClass(inv.customer)}" aria-hidden="true">${esc(inv.customer.trim()[0] || '?')}</span>
+      <span class="bill-main"><b>${esc(inv.customer)}</b><small>${esc(what)}</small>
+        <small class="when">${inv.mock ? `<em class="tag sample">${esc(t('sample'))}</em>` : ''}${when(inv.date)} · ${esc(inv.no)}</small></span>
+      <span class="bill-amt"><b>${rs(tot.total)}</b><small class="tag ${tot.inter ? 'igst' : ''}">${tot.inter ? 'IGST' : 'CGST+SGST'}</small></span>
+    </button></li>`;
 }
 
 function viewHome() {
@@ -516,15 +533,7 @@ function viewHome() {
   const today = summarize(invoices, settings, 'today');
   const week = summarize(invoices, settings, 'week');
   const needsSetup = !isValidUpi(settings.upiId) || !settings.homeState;
-  const rows = invoices.slice(0, 12).map((inv) => {
-    const tot = invoiceTotals(inv, settings);
-    const what = inv.items.map((it) => `${num(it.qty)} ${it.name}`).join(', ');
-    return `<li><button class="bill-row" data-act="open-inv" data-id="${esc(inv.id)}">
-      <span class="avatar ${avatarClass(inv.customer)}" aria-hidden="true">${esc(inv.customer.trim()[0] || '?')}</span>
-      <span class="bill-main"><b>${esc(inv.customer)}</b><small>${esc(what)}</small><small class="when">${when(inv.date)}</small></span>
-      <span class="bill-amt"><b>${rs(tot.total)}</b><small class="tag ${tot.inter ? 'igst' : ''}">${tot.inter ? 'IGST' : 'CGST+SGST'}</small></span>
-    </button></li>`;
-  }).join('');
+  const rows = invoices.slice(0, 5).map(billRow).join('');
   return `<section class="screen">
     ${needsSetup ? `<button class="banner" data-act="settings">${icon('alert')}<span><b>${esc(t('setupTitle'))}</b><small>${esc(t('setupBody'))}</small></span><em>${esc(t('setupBtn'))}</em></button>` : ''}
     ${state.draft ? `<button class="banner draft" data-act="resume">${icon('pencil')}<span><b>${esc(t('draftTitle'))}${state.draft.customer ? `: ${esc(state.draft.customer)}` : ''}</b><small>${esc(t('draftBody'))}</small></span><em>${esc(t('draftBtn'))}</em></button>` : ''}
@@ -537,9 +546,69 @@ function viewHome() {
       <p class="quote">${esc(t('hintExample'))}</p>
       <button class="link" data-act="type">${icon('keyboard')} ${esc(t('orType'))}</button>
     </div>
-    <h2 class="section-title">${esc(t('recentBills'))} <span>${invoices.length}</span></h2>
+    <h2 class="section-title">${esc(t('recentBills'))} <span>${invoices.length}</span>
+      <button class="link see-all" data-act="tab" data-v="bills">${esc(t('seeAll'))} ${icon('back', 'flip')}</button></h2>
     <ul class="bill-list">${rows}</ul>
   </section>`;
+}
+
+// --- bill history -----------------------------------------------------------
+function dayLabel(date) {
+  const days = Math.round((startOfDay(new Date()) - date) / 86400000);
+  if (days === 0) return t('today');
+  if (days === 1) return t('yesterday');
+  return date.toLocaleDateString(`${lang()}-IN`, { weekday: 'short', day: 'numeric', month: 'short', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+
+function historyResults() {
+  const list = filterBills(allInvoices(), state.history, settings);
+  const sum = sumBills(list, settings);
+  const summary = `<div class="hist-summary" role="status">
+      <div><b>${esc(t('bills', sum.count))}</b><small>${esc(t('totalSales'))}</small><span class="hs-total">${rs(sum.total)}</span></div>
+      <div class="hs-tax"><small>GST</small><b>${rs(sum.tax)}</b></div>
+    </div>`;
+  if (!list.length) {
+    return `${summary}<div class="card empty-state">${icon('search')}<p>${esc(t('noMatch'))}</p>
+      <button class="btn ghost" data-act="hist-clear">${esc(t('clearFilters'))}</button></div>`;
+  }
+  return summary + groupByDay(list, settings).map((g) => `<section class="day-group">
+      <h3 class="day-head"><span>${esc(dayLabel(g.date))}</span><span>${esc(t('bills', g.bills.length))} · ${rs(g.total)}</span></h3>
+      <ul class="bill-list">${g.bills.map(billRow).join('')}</ul>
+    </section>`).join('');
+}
+
+function viewHistory() {
+  const h = state.history;
+  const periods = [['all', t('all')], ['today', t('today')], ['week', t('thisWeek')], ['month', t('thisMonth')]];
+  return `<section class="screen history">
+    <div class="confirm-head">
+      <div><span class="eyebrow">${esc(t('tabBills'))}</span><h2>${esc(t('allBills'))}</h2></div>
+      <button class="btn ghost" data-act="hist-csv" aria-label="${esc(t('exportCsv'))}">${icon('download')} CSV</button>
+    </div>
+    <label class="search">${icon('search')}
+      <input id="hist-q" type="search" value="${esc(h.q)}" placeholder="${esc(t('searchBills'))}" autocomplete="off" enterkeyhint="search"></label>
+    <div class="seg" role="tablist">${periods.map(([v, l]) => `<button role="tab" class="${h.period === v ? 'on' : ''}" data-act="hist-period" data-v="${v}" aria-selected="${h.period === v}">${esc(l)}</button>`).join('')}</div>
+    <label class="toggle small"><input type="checkbox" id="hist-samples" ${h.samples ? 'checked' : ''}><span>${esc(t('showSamples'))}</span></label>
+    <div id="hist-results" aria-live="polite">${historyResults()}</div>
+  </section>`;
+}
+
+/** Re-draw only the results so the search box keeps focus while typing. */
+function refreshHistory() {
+  const box = document.getElementById('hist-results');
+  if (box) box.innerHTML = historyResults();
+  else render();
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 function chart(series) {
@@ -705,7 +774,7 @@ function viewDone() {
   const tot = invoiceTotals(inv, settings);
   const link = paymentLink(inv, settings);
   const head = state.fromList
-    ? `<button class="back" data-act="home">${icon('back')} ${esc(t('tabBills'))}</button>`
+    ? `<button class="back" data-act="back-list">${icon('back')} ${esc(t(state.tab === 'bills' ? 'allBills' : 'tabHome'))}</button>`
     : `<div class="done-badge">${icon('check')}</div><h2 class="done-title">${esc(t('billCreated'))}</h2>`;
   const qr = link
     ? `<div class="qr">${qrSvg(link, { label: `UPI QR ${rs(tot.total)}` })}</div>
@@ -851,7 +920,10 @@ function render() {
   if (state.view === 'confirm' && state.draft) body = viewConfirm();
   else if (state.view === 'edit' && state.draft) body = viewEdit();
   else if (state.view === 'done' && state.invoice) body = viewDone();
-  else { state.view = 'home'; body = state.tab === 'stats' ? viewStats() : viewHome(); }
+  else {
+    state.view = 'home';
+    body = state.tab === 'stats' ? viewStats() : state.tab === 'bills' ? viewHistory() : viewHome();
+  }
   app.innerHTML = `${topbar()}<main class="main">${body}</main>${dock()}${state.sheet ? sheet() : ''}${state.listen ? listenSheet() : ''}`;
   document.body.classList.toggle('locked', !!(state.sheet || state.listen));
   document.body.classList.toggle('has-bar', (state.view === 'confirm' || state.view === 'edit') && !!state.draft);
@@ -956,11 +1028,27 @@ const ACTIONS = {
   'open-inv': (el) => {
     state.invoice = allInvoices().find((x) => x.id === el.dataset.id);
     state.fromList = true;
+    state.scrollBack = window.scrollY;
     state.view = 'done';
     render();
   },
+  'back-list': () => {
+    state.view = 'home';
+    render();
+    window.scrollTo(0, state.scrollBack); // land back on the bill you opened
+  },
   home: () => { state.view = 'home'; render(); },
-  'new-bill': () => { state.view = 'home'; state.tab = 'bills'; startListening('order'); },
+  'new-bill': () => { state.view = 'home'; state.tab = 'home'; startListening('order'); },
+  'hist-period': (el) => { state.history.period = el.dataset.v; render(); },
+  'hist-clear': () => { state.history = { q: '', period: 'all', samples: true }; render(); },
+  'hist-csv': () => {
+    const list = filterBills(allInvoices(), state.history, settings);
+    if (!list.length) { toast(t('noMatch')); return; }
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    downloadBlob(new Blob([billsCsv(list, settings)], { type: 'text/csv;charset=utf-8' }), `bolbill-bills-${stamp}.csv`);
+    toast(t('bills', list.length));
+  },
   'share-wa': () => shareWhatsApp(state.invoice),
   pdf: () => downloadPdf(state.invoice),
   range: (el) => { state.range = el.dataset.v; render(); },
@@ -998,6 +1086,7 @@ app.addEventListener('click', (e) => {
 
 app.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'hist-q') { state.history.q = el.value; refreshHistory(); return; }
   if (el.id === 's-gstin') {
     const code = el.value.trim().slice(0, 2);
     const match = STATE_NAMES.find((s) => STATE_CODE[s] === code);
@@ -1038,6 +1127,7 @@ app.addEventListener('input', (e) => {
 // When a known customer is picked in the edit form, bring in their saved state / mobile.
 app.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'hist-samples') { state.history.samples = el.checked; refreshHistory(); return; }
   if (state.view !== 'edit' || !state.draft) return;
   if (el.dataset.bind === 'customer' || el.dataset.bind === 'name') {
     const before = JSON.stringify([state.draft.customerState, state.draft.mobile, state.draft.items.map((i) => i.rate)]);

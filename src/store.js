@@ -5,6 +5,7 @@ import { computeTotals, fyLabel } from './gst.js';
 const KEY_SETTINGS = 'bolbill.settings.v1';
 const KEY_INVOICES = 'bolbill.invoices.v1';
 const KEY_SEQ = 'bolbill.seq.v1';
+const KEY_PAID = 'bolbill.paid.v1'; // { [invoiceId]: true | false } — payment status the shop changed
 
 export const DEFAULT_SETTINGS = {
   shopName: '', gstin: '', address: '', phone: '', upiId: '', homeState: '', uiLang: '', speak: true, sounds: true,
@@ -36,6 +37,8 @@ const MOCK = [
   [1, 17, 45, 37, 'Reddy Constructions', 'Telangana', 18, [['Ball Valve', 20, 150, 'pcs', '8481']]],
   [0, 10, 30, 38, 'Mehta & Sons', null, 18, [['Wall Paint', 4, 250, 'pcs', '3209']]],
 ];
+// Sample bills left on udhaar, so the "to collect" card has something to show on first run.
+const MOCK_UNPAID = new Set([33, 35]);
 
 export function startOfDay(d) {
   const x = new Date(d);
@@ -58,6 +61,7 @@ export function mockInvoices(now = new Date()) {
       customerState: state,
       gstRate,
       items: items.map(([name, qty, rate, unit, hsn]) => ({ name, qty, rate, unit, hsn })),
+      paid: !MOCK_UNPAID.has(seq),
       mock: true,
     };
   });
@@ -66,9 +70,19 @@ export function mockInvoices(now = new Date()) {
 // ---------------------------------------------------------------------------
 export const loadInvoices = () => read(KEY_INVOICES, []);
 
-/** User bills + mock bills, newest first. */
+/** User bills + mock bills, newest first, with any payment status the shop changed. */
 export function allInvoices(now = new Date()) {
-  return [...loadInvoices(), ...mockInvoices(now)].sort((a, b) => new Date(b.date) - new Date(a.date));
+  const paid = read(KEY_PAID, {});
+  return [...loadInvoices(), ...mockInvoices(now)]
+    .map((inv) => (inv.id in paid ? { ...inv, paid: paid[inv.id] } : inv))
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+}
+
+/** Mark a bill paid (true) or on udhaar (false). */
+export function setPaid(id, isPaid) {
+  const paid = read(KEY_PAID, {});
+  paid[id] = !!isPaid;
+  write(KEY_PAID, paid);
 }
 
 function nextSeq() {
@@ -90,6 +104,7 @@ export function createInvoice(draft, settings, now = new Date()) {
       name: String(it.name).trim(), qty: Number(it.qty), rate: Number(it.rate), unit: it.unit || 'pcs', hsn: it.hsn || '',
     })),
     homeState: settings.homeState || '',
+    paid: !draft.unpaid,
   };
   const list = loadInvoices();
   list.unshift(inv);
@@ -124,7 +139,7 @@ export function memory(invoices) {
 }
 
 export function resetDemo() {
-  try { localStorage.removeItem(KEY_INVOICES); localStorage.removeItem(KEY_SEQ); } catch { /* ignore */ }
+  try { [KEY_INVOICES, KEY_SEQ, KEY_PAID].forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
 }
 
 /** Seller state at the time of billing (mock bills follow the current setting). */

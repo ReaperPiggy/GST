@@ -135,16 +135,22 @@ export const UNIT_LABELS = Object.keys(UNIT_TABLE);
 
 export const SIZE_WORDS = new Set(words('inch inches mm sut soot'));
 
+// Udhaar (credit) words, as they come out of transliteration: उधार / ઉધાર / ਉਧਾਰ / ଉଧାର → udhar,
+// बाकी / বাকি / బాకీ / ಬಾಕಿ → baki, ബാക്കി → bakki, பாக்கி → pakki, கடன் / കടം → katan, అప్పు → appu.
+export const DUE_WORDS = new Set(words(`
+  udhar udhaar udhari udhaari baki baaki baqi bakki baakki pakki katan kadan appu credit unpaid pending due dues
+`));
+
 // Words that never form part of an item or a customer name.
-export const FILLERS = new Set(words(`
+export const FILLERS = new Set([...words(`
   bill banao bana banado banaiye banaye banana invoice naya nayi order please plz pls ji bhai bhaiya
   sir madam hai hain tha the ka ki ke se pe par me mein main wala wale wali waale vala vale lagao laga
   lagana lagega lagaye lagaiye lage lagake dena dijiye dedo kar karo kare karein karna kijiye kijie karke
   kardo kardena lagado banado likhdo rakhdo badaldo daldo total jodo jod add a an of to is are sab sabhi
   lo lijiye likho likh hisaab hisab with only sirf bas aaj abhi hello hi uh um hmm acha accha achha
   matlab yaani yani diya chahiye chaiye denge bhejo bhej liye lie badal badlo change ye yeh isko usko
-  de den dein kal hua hui hue from was were many this that
-`));
+  de den dein kal hua hui hue from was were many this that rakho rakh rakhna rakhiye cash nakad naqad baad later
+`), ...DUE_WORDS]);
 
 // Words that suggest a leading phrase is a business / customer name.
 export const BUSINESS_WORDS = new Set(words(`

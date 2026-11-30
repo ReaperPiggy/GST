@@ -807,3 +807,165 @@ const AI = {
   or: { aiChecking: 'AI ଯାଞ୍ଚ କରୁଛି…', aiChecked: 'AI ଯାଞ୍ଚ କଲା', aiLabel: 'AI ବୁଝାମଣା', aiOn: 'ଚାଲୁ', aiKey: 'ବନ୍ଦ — ସର୍ଭରରେ API key ନାହିଁ', aiOff: 'ବନ୍ଦ — AI ସେବା ଚାଲୁନାହିଁ' },
 };
 for (const [code, strings] of Object.entries(AI)) Object.assign(LOCALES[code], strings);
+
+// Udhaar (credit): unpaid bills, reminders and the assistant's lines about them.
+const DUES = {
+  en: {
+    unpaid: 'Unpaid', paidLabel: 'Paid', markPaid: 'Mark as paid', markUnpaid: 'Mark as udhaar', remind: 'Remind',
+    toCollect: 'To collect (udhaar)', duesLine: (n, c) => `${n} unpaid bill${n === 1 ? '' : 's'} · ${c} customer${c === 1 ? '' : 's'}`,
+    unpaidOnly: 'Unpaid only', payment: 'Payment', paidNow: 'Paid now', payLater: 'Udhaar (later)',
+    remindMsg: (name, shop, amt, nos) => `Namaste ${name}! A gentle reminder from ${shop}: ₹${amt} is pending for bill ${nos}. Please pay when you can. Thank you!`,
+    say: {
+      dues: (amt, n, name, top) => `${amt} rupees to collect from ${n} customer${n === 1 ? '' : 's'}. The most is from ${name}: ${top} rupees.`,
+      noDues: 'Nothing to collect. All bills are paid.',
+      markedPaid: (name) => `Done. ${name} has paid.`,
+      markedUnpaid: (name) => `Okay, ${name}’s bill is kept as udhaar.`,
+      duesWhich: 'Which customer? Say the name, like “Sharma ka paisa baaki”.',
+      doneUnpaid: (amt) => `Bill created for ${amt} rupees, kept as udhaar.`,
+    },
+  },
+  hi: {
+    unpaid: 'बाकी', paidLabel: 'चुकता', markPaid: 'भुगतान हो गया', markUnpaid: 'उधार में डालें', remind: 'याद दिलाएँ',
+    toCollect: 'वसूली बाकी (उधार)', duesLine: (n, c) => `${n} बिल बाकी · ${c} ग्राहक`,
+    unpaidOnly: 'सिर्फ़ बाकी', payment: 'भुगतान', paidNow: 'अभी चुकाया', payLater: 'उधार (बाद में)',
+    remindMsg: (name, shop, amt, nos) => `नमस्ते ${name}! ${shop} की ओर से याद दिला रहे हैं: बिल ${nos} के ₹${amt} बाकी हैं। सुविधा से भुगतान कर दीजिए। धन्यवाद!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ग्राहकों से ${amt} रुपये लेने बाकी हैं। सबसे ज़्यादा ${name} से: ${top} रुपये।`,
+      noDues: 'कुछ बाकी नहीं है। सारे बिल चुकता हैं।',
+      markedPaid: (name) => `ठीक है, ${name} का भुगतान हो गया।`,
+      markedUnpaid: (name) => `ठीक है, ${name} का बिल उधार में डाल दिया।`,
+      duesWhich: 'किस ग्राहक का? नाम बोलिए, जैसे “शर्मा का पैसा बाकी”।',
+      doneUnpaid: (amt) => `${amt} रुपये का बिल बन गया, उधार में रखा है।`,
+    },
+  },
+  bn: {
+    unpaid: 'বাকি', paidLabel: 'পরিশোধিত', markPaid: 'টাকা পেয়েছি', markUnpaid: 'বাকিতে রাখুন', remind: 'মনে করিয়ে দিন',
+    toCollect: 'পাওনা (বাকি)', duesLine: (n, c) => `${n}টি বিল বাকি · ${c} জন ক্রেতা`,
+    unpaidOnly: 'শুধু বাকি', payment: 'পেমেন্ট', paidNow: 'এখনই দিয়েছেন', payLater: 'বাকি (পরে দেবেন)',
+    remindMsg: (name, shop, amt, nos) => `নমস্কার ${name}! ${shop} থেকে মনে করিয়ে দিচ্ছি: বিল ${nos}-এর ₹${amt} বাকি আছে। সুবিধামতো দিয়ে দেবেন। ধন্যবাদ!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} জন ক্রেতার কাছে ${amt} টাকা পাওনা। সবচেয়ে বেশি ${name}-এর কাছে: ${top} টাকা।`,
+      noDues: 'কিছু বাকি নেই। সব বিল পরিশোধ হয়েছে।',
+      markedPaid: (name) => `ঠিক আছে, ${name} টাকা দিয়ে দিয়েছেন।`,
+      markedUnpaid: (name) => `ঠিক আছে, ${name}-এর বিল বাকিতে রাখলাম।`,
+      duesWhich: 'কোন ক্রেতা? নাম বলুন, যেমন “শর্মার টাকা বাকি”।',
+      doneUnpaid: (amt) => `${amt} টাকার বিল হয়েছে, বাকিতে রাখা হল।`,
+    },
+  },
+  mr: {
+    unpaid: 'बाकी', paidLabel: 'भरले', markPaid: 'पैसे मिळाले', markUnpaid: 'उधारीत ठेवा', remind: 'आठवण करून द्या',
+    toCollect: 'येणे बाकी (उधारी)', duesLine: (n, c) => `${n} बिले बाकी · ${c} ग्राहक`,
+    unpaidOnly: 'फक्त बाकी', payment: 'पेमेंट', paidNow: 'आत्ता भरले', payLater: 'उधारी (नंतर)',
+    remindMsg: (name, shop, amt, nos) => `नमस्कार ${name}! ${shop} कडून आठवण: बिल ${nos} चे ₹${amt} बाकी आहेत. सोयीनुसार भरा. धन्यवाद!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ग्राहकांकडून ${amt} रुपये येणे बाकी आहे. सर्वात जास्त ${name} कडून: ${top} रुपये.`,
+      noDues: 'काहीही बाकी नाही. सर्व बिले भरली आहेत.',
+      markedPaid: (name) => `ठीक आहे, ${name} यांचे पैसे मिळाले.`,
+      markedUnpaid: (name) => `ठीक आहे, ${name} यांचे बिल उधारीत ठेवले.`,
+      duesWhich: 'कोणत्या ग्राहकाचे? नाव सांगा, जसे “शर्मा चे पैसे बाकी”.',
+      doneUnpaid: (amt) => `${amt} रुपयांचे बिल झाले, उधारीत ठेवले.`,
+    },
+  },
+  gu: {
+    unpaid: 'બાકી', paidLabel: 'ચૂકવ્યું', markPaid: 'પૈસા મળી ગયા', markUnpaid: 'ઉધારમાં રાખો', remind: 'યાદ અપાવો',
+    toCollect: 'લેણું બાકી (ઉધાર)', duesLine: (n, c) => `${n} બિલ બાકી · ${c} ગ્રાહક`,
+    unpaidOnly: 'માત્ર બાકી', payment: 'ચુકવણી', paidNow: 'હમણાં ચૂકવ્યું', payLater: 'ઉધાર (પછી)',
+    remindMsg: (name, shop, amt, nos) => `નમસ્તે ${name}! ${shop} તરફથી યાદ: બિલ ${nos} ના ₹${amt} બાકી છે. અનુકૂળતાએ ચૂકવી દેજો. આભાર!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ગ્રાહકો પાસેથી ${amt} રૂપિયા લેવાના બાકી છે. સૌથી વધુ ${name} પાસેથી: ${top} રૂપિયા.`,
+      noDues: 'કંઈ બાકી નથી. બધા બિલ ચૂકવાઈ ગયા છે.',
+      markedPaid: (name) => `ઠીક છે, ${name} ના પૈસા મળી ગયા.`,
+      markedUnpaid: (name) => `ઠીક છે, ${name} નું બિલ ઉધારમાં રાખ્યું.`,
+      duesWhich: 'કયા ગ્રાહકનું? નામ બોલો, જેમ કે “શર્મા ના પૈસા બાકી”.',
+      doneUnpaid: (amt) => `${amt} રૂપિયાનું બિલ બન્યું, ઉધારમાં રાખ્યું.`,
+    },
+  },
+  pa: {
+    unpaid: 'ਬਾਕੀ', paidLabel: 'ਭੁਗਤਾਨ ਹੋਇਆ', markPaid: 'ਪੈਸੇ ਮਿਲ ਗਏ', markUnpaid: 'ਉਧਾਰ ਵਿੱਚ ਰੱਖੋ', remind: 'ਯਾਦ ਕਰਾਓ',
+    toCollect: 'ਲੈਣੇ ਬਾਕੀ (ਉਧਾਰ)', duesLine: (n, c) => `${n} ਬਿੱਲ ਬਾਕੀ · ${c} ਗਾਹਕ`,
+    unpaidOnly: 'ਸਿਰਫ਼ ਬਾਕੀ', payment: 'ਭੁਗਤਾਨ', paidNow: 'ਹੁਣੇ ਦਿੱਤਾ', payLater: 'ਉਧਾਰ (ਬਾਅਦ ਵਿੱਚ)',
+    remindMsg: (name, shop, amt, nos) => `ਸਤ ਸ੍ਰੀ ਅਕਾਲ ${name}! ${shop} ਵੱਲੋਂ ਯਾਦ: ਬਿੱਲ ${nos} ਦੇ ₹${amt} ਬਾਕੀ ਹਨ। ਸਹੂਲਤ ਨਾਲ ਭੁਗਤਾਨ ਕਰ ਦਿਓ। ਧੰਨਵਾਦ!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ਗਾਹਕਾਂ ਤੋਂ ${amt} ਰੁਪਏ ਲੈਣੇ ਬਾਕੀ ਹਨ। ਸਭ ਤੋਂ ਵੱਧ ${name} ਤੋਂ: ${top} ਰੁਪਏ।`,
+      noDues: 'ਕੁਝ ਬਾਕੀ ਨਹੀਂ। ਸਾਰੇ ਬਿੱਲਾਂ ਦਾ ਭੁਗਤਾਨ ਹੋ ਗਿਆ ਹੈ।',
+      markedPaid: (name) => `ਠੀਕ ਹੈ, ${name} ਦੇ ਪੈਸੇ ਮਿਲ ਗਏ।`,
+      markedUnpaid: (name) => `ਠੀਕ ਹੈ, ${name} ਦਾ ਬਿੱਲ ਉਧਾਰ ਵਿੱਚ ਰੱਖ ਦਿੱਤਾ।`,
+      duesWhich: 'ਕਿਹੜੇ ਗਾਹਕ ਦਾ? ਨਾਮ ਬੋਲੋ, ਜਿਵੇਂ “ਸ਼ਰਮਾ ਦੇ ਪੈਸੇ ਬਾਕੀ”।',
+      doneUnpaid: (amt) => `${amt} ਰੁਪਏ ਦਾ ਬਿੱਲ ਬਣ ਗਿਆ, ਉਧਾਰ ਵਿੱਚ ਰੱਖਿਆ।`,
+    },
+  },
+  ta: {
+    unpaid: 'பாக்கி', paidLabel: 'செலுத்தப்பட்டது', markPaid: 'பணம் வந்தது', markUnpaid: 'கடனில் வை', remind: 'நினைவூட்டு',
+    toCollect: 'வர வேண்டியது (கடன்)', duesLine: (n, c) => `${n} பில்கள் பாக்கி · ${c} வாடிக்கையாளர்கள்`,
+    unpaidOnly: 'பாக்கி மட்டும்', payment: 'கட்டணம்', paidNow: 'இப்போதே செலுத்தினார்', payLater: 'கடன் (பிறகு)',
+    remindMsg: (name, shop, amt, nos) => `வணக்கம் ${name}! ${shop} சார்பில் நினைவூட்டல்: பில் ${nos} க்கு ₹${amt} பாக்கி உள்ளது. வசதிப்படி செலுத்துங்கள். நன்றி!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} வாடிக்கையாளர்களிடம் இருந்து ${amt} ரூபாய் வர வேண்டும். அதிகமாக ${name} இடம்: ${top} ரூபாய்.`,
+      noDues: 'எதுவும் பாக்கி இல்லை. எல்லா பில்களும் செலுத்தப்பட்டன.',
+      markedPaid: (name) => `சரி, ${name} பணம் செலுத்திவிட்டார்.`,
+      markedUnpaid: (name) => `சரி, ${name} பில் கடனில் வைக்கப்பட்டது.`,
+      duesWhich: 'எந்த வாடிக்கையாளர்? பெயரைச் சொல்லுங்கள், உதாரணம் “ஷர்மா பாக்கி”.',
+      doneUnpaid: (amt) => `${amt} ரூபாய் பில் போடப்பட்டது, கடனில் வைக்கப்பட்டது.`,
+    },
+  },
+  te: {
+    unpaid: 'బాకీ', paidLabel: 'చెల్లించారు', markPaid: 'డబ్బు వచ్చింది', markUnpaid: 'అప్పులో ఉంచు', remind: 'గుర్తు చేయి',
+    toCollect: 'రావాల్సింది (బాకీ)', duesLine: (n, c) => `${n} బిల్లులు బాకీ · ${c} కస్టమర్లు`,
+    unpaidOnly: 'బాకీ మాత్రమే', payment: 'చెల్లింపు', paidNow: 'ఇప్పుడే చెల్లించారు', payLater: 'అప్పు (తర్వాత)',
+    remindMsg: (name, shop, amt, nos) => `నమస్తే ${name}! ${shop} నుండి గుర్తు: బిల్ ${nos} కు ₹${amt} బాకీ ఉంది. వీలైనప్పుడు చెల్లించండి. ధన్యవాదాలు!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} కస్టమర్ల నుండి ${amt} రూపాయలు రావాలి. ఎక్కువగా ${name} నుండి: ${top} రూపాయలు.`,
+      noDues: 'ఏమీ బాకీ లేదు. అన్ని బిల్లులు చెల్లించారు.',
+      markedPaid: (name) => `సరే, ${name} డబ్బు చెల్లించారు.`,
+      markedUnpaid: (name) => `సరే, ${name} బిల్ బాకీలో ఉంచాను.`,
+      duesWhich: 'ఏ కస్టమర్? పేరు చెప్పండి, ఉదా. “శర్మ బాకీ”.',
+      doneUnpaid: (amt) => `${amt} రూపాయల బిల్ అయింది, బాకీలో ఉంచాను.`,
+    },
+  },
+  kn: {
+    unpaid: 'ಬಾಕಿ', paidLabel: 'ಪಾವತಿಸಲಾಗಿದೆ', markPaid: 'ಹಣ ಬಂತು', markUnpaid: 'ಸಾಲದಲ್ಲಿ ಇಡಿ', remind: 'ನೆನಪಿಸಿ',
+    toCollect: 'ಬರಬೇಕಾದದ್ದು (ಬಾಕಿ)', duesLine: (n, c) => `${n} ಬಿಲ್‌ಗಳು ಬಾಕಿ · ${c} ಗ್ರಾಹಕರು`,
+    unpaidOnly: 'ಬಾಕಿ ಮಾತ್ರ', payment: 'ಪಾವತಿ', paidNow: 'ಈಗಲೇ ಪಾವತಿಸಿದರು', payLater: 'ಸಾಲ (ನಂತರ)',
+    remindMsg: (name, shop, amt, nos) => `ನಮಸ್ಕಾರ ${name}! ${shop} ಕಡೆಯಿಂದ ನೆನಪು: ಬಿಲ್ ${nos} ನ ₹${amt} ಬಾಕಿ ಇದೆ. ಅನುಕೂಲವಾದಾಗ ಪಾವತಿಸಿ. ಧನ್ಯವಾದಗಳು!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ಗ್ರಾಹಕರಿಂದ ${amt} ರೂಪಾಯಿ ಬರಬೇಕು. ಹೆಚ್ಚು ${name} ಅವರಿಂದ: ${top} ರೂಪಾಯಿ.`,
+      noDues: 'ಏನೂ ಬಾಕಿ ಇಲ್ಲ. ಎಲ್ಲಾ ಬಿಲ್‌ಗಳು ಪಾವತಿಯಾಗಿವೆ.',
+      markedPaid: (name) => `ಸರಿ, ${name} ಹಣ ಪಾವತಿಸಿದ್ದಾರೆ.`,
+      markedUnpaid: (name) => `ಸರಿ, ${name} ಅವರ ಬಿಲ್ ಬಾಕಿಯಲ್ಲಿ ಇಟ್ಟಿದ್ದೇನೆ.`,
+      duesWhich: 'ಯಾವ ಗ್ರಾಹಕ? ಹೆಸರು ಹೇಳಿ, ಉದಾ. “ಶರ್ಮಾ ಬಾಕಿ”.',
+      doneUnpaid: (amt) => `${amt} ರೂಪಾಯಿ ಬಿಲ್ ಆಯಿತು, ಬಾಕಿಯಲ್ಲಿ ಇಟ್ಟಿದ್ದೇನೆ.`,
+    },
+  },
+  ml: {
+    unpaid: 'ബാക്കി', paidLabel: 'അടച്ചു', markPaid: 'പണം കിട്ടി', markUnpaid: 'കടത്തിൽ വയ്ക്കുക', remind: 'ഓർമ്മിപ്പിക്കുക',
+    toCollect: 'കിട്ടാനുള്ളത് (കടം)', duesLine: (n, c) => `${n} ബില്ലുകൾ ബാക്കി · ${c} ഉപഭോക്താക്കൾ`,
+    unpaidOnly: 'ബാക്കി മാത്രം', payment: 'പേയ്മെന്റ്', paidNow: 'ഇപ്പോൾ അടച്ചു', payLater: 'കടം (പിന്നീട്)',
+    remindMsg: (name, shop, amt, nos) => `നമസ്കാരം ${name}! ${shop}-ൽ നിന്ന് ഓർമ്മപ്പെടുത്തൽ: ബിൽ ${nos}-ന്റെ ₹${amt} ബാക്കിയുണ്ട്. സൗകര്യം പോലെ അടയ്ക്കുക. നന്ദി!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ഉപഭോക്താക്കളിൽ നിന്ന് ${amt} രൂപ കിട്ടാനുണ്ട്. കൂടുതൽ ${name}-ൽ നിന്ന്: ${top} രൂപ.`,
+      noDues: 'ഒന്നും ബാക്കിയില്ല. എല്ലാ ബില്ലുകളും അടച്ചു.',
+      markedPaid: (name) => `ശരി, ${name} പണം അടച്ചു.`,
+      markedUnpaid: (name) => `ശരി, ${name}-ന്റെ ബിൽ കടത്തിൽ വച്ചു.`,
+      duesWhich: 'ഏത് ഉപഭോക്താവ്? പേര് പറയൂ, ഉദാ. “ശർമ്മ ബാക്കി”.',
+      doneUnpaid: (amt) => `${amt} രൂപയുടെ ബിൽ ഉണ്ടാക്കി, കടത്തിൽ വച്ചു.`,
+    },
+  },
+  or: {
+    unpaid: 'ବାକି', paidLabel: 'ଦେଇଛନ୍ତି', markPaid: 'ଟଙ୍କା ମିଳିଲା', markUnpaid: 'ଉଧାରରେ ରଖନ୍ତୁ', remind: 'ମନେ ପକାନ୍ତୁ',
+    toCollect: 'ପାଇବାକୁ ବାକି (ଉଧାର)', duesLine: (n, c) => `${n}ଟି ବିଲ୍ ବାକି · ${c} ଗ୍ରାହକ`,
+    unpaidOnly: 'କେବଳ ବାକି', payment: 'ପେମେଣ୍ଟ', paidNow: 'ଏବେ ଦେଲେ', payLater: 'ଉଧାର (ପରେ)',
+    remindMsg: (name, shop, amt, nos) => `ନମସ୍କାର ${name}! ${shop} ତରଫରୁ ମନେ ପକାଉଛୁ: ବିଲ୍ ${nos}ର ₹${amt} ବାକି ଅଛି। ସୁବିଧାରେ ଦେଇଦିଅନ୍ତୁ। ଧନ୍ୟବାଦ!`,
+    say: {
+      dues: (amt, n, name, top) => `${n} ଗ୍ରାହକଙ୍କ ଠାରୁ ${amt} ଟଙ୍କା ପାଇବାକୁ ବାକି। ସବୁଠୁ ଅଧିକ ${name}ଙ୍କ ଠାରୁ: ${top} ଟଙ୍କା।`,
+      noDues: 'କିଛି ବାକି ନାହିଁ। ସବୁ ବିଲ୍ ଦିଆଯାଇଛି।',
+      markedPaid: (name) => `ଠିକ ଅଛି, ${name} ଟଙ୍କା ଦେଇଦେଲେ।`,
+      markedUnpaid: (name) => `ଠିକ ଅଛି, ${name}ଙ୍କ ବିଲ୍ ଉଧାରରେ ରଖିଲି।`,
+      duesWhich: 'କେଉଁ ଗ୍ରାହକ? ନାମ କୁହନ୍ତୁ, ଯେପରି “ଶର୍ମାଙ୍କ ଟଙ୍କା ବାକି”।',
+      doneUnpaid: (amt) => `${amt} ଟଙ୍କାର ବିଲ୍ ହେଲା, ଉଧାରରେ ରଖିଲି।`,
+    },
+  },
+};
+for (const [code, { say, ...strings }] of Object.entries(DUES)) {
+  Object.assign(LOCALES[code], strings);
+  Object.assign(LOCALES[code].say, say);
+}

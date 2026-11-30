@@ -7,8 +7,9 @@
 import { parseOrder, interpretCommand, isStatsQuestion, scoreOrder, hsnFor } from './parser.js';
 import { computeTotals, inr, num, isValidUpi } from './gst.js';
 import {
-  loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay, memory,
+  loadSettings, saveSettings, allInvoices, createInvoice, resetDemo, invoiceTotals, buyerState, startOfDay, memory, setPaid,
 } from './store.js';
+import { duesIntent, billsForName, duesSummary, reminderText, isUnpaid } from './dues.js';
 import { cue } from './feedback.js';
 import { checkAI, aiStatus, aiParse } from './ai.js';
 import { summarize, dailySeries, statsAnswerData, wordAnswer } from './stats.js';
@@ -27,7 +28,7 @@ setLang(settings.uiLang || 'en');
 
 const state = {
   tab: 'home', // home | bills (history) | stats
-  history: { q: '', period: 'all', samples: true }, // bill history filters
+  history: { q: '', period: 'all', samples: true, unpaid: false }, // bill history filters
   scrollBack: 0,
   view: 'home', // home | confirm | edit | done
   range: 'week', // stats range: today | week
@@ -250,8 +251,56 @@ function handleUtterance(raw, mode, alts = [raw]) {
   if (!text) return;
   if ((state.view === 'confirm' || state.view === 'edit') && state.draft) { handleCommand(text); return; }
   if (interpretCommand(text, { items: [] }, null, lang()).action === 'rerecord') { startListening('order'); return; }
+  const dues = duesIntent(text, lang());
+  if (dues === 'ask') { answerDues(); return; }
+  if (dues && !looksLikeOrder(text)) { markDues(dues, text); return; }
   if (isStatsQuestion(text, lang()) || (mode === 'stats' && !looksLikeOrder(text))) { answerStats(text); return; }
   newOrder(text, alts);
+}
+
+// --- udhaar (credit) --------------------------------------------------------
+/** "Kiska paisa baaki hai?" → speak the total and open the unpaid bills. */
+function answerDues() {
+  const s = duesSummary(allInvoices(), settings);
+  const top = s.customers[0];
+  const l = s.count
+    ? line((tt) => tt('say.dues', inr(s.total), s.customers.length, top.name, inr(top.total)))
+    : line((tt) => tt('say.noDues'));
+  state.tab = 'bills';
+  state.view = 'home';
+  state.history = { ...state.history, unpaid: !!s.count, period: 'all' };
+  talk(l);
+  render();
+}
+
+/** "Sharma ka paisa baaki" / "paisa aa gaya": the open bill, or the customer named. */
+function markDues(intent, text) {
+  const target = state.view === 'done' && state.invoice
+    ? { name: state.invoice.customer, bills: [state.invoice] }
+    : billsForName(allInvoices(), text, lang(), intent);
+  if (!target) { talk(line((tt) => tt('say.duesWhich'))); render(); return; }
+  target.bills.forEach((b) => setPaid(b.id, intent === 'paid'));
+  if (state.invoice) state.invoice = allInvoices().find((x) => x.id === state.invoice.id) || state.invoice;
+  cue('success', feedbackOn());
+  talk(line((tt) => tt(intent === 'paid' ? 'say.markedPaid' : 'say.markedUnpaid', target.name)));
+  render();
+}
+
+function setInvoicePaid(paid) {
+  setPaid(state.invoice.id, paid);
+  state.invoice = allInvoices().find((x) => x.id === state.invoice.id) || state.invoice;
+  cue('success', feedbackOn());
+  talk(line((tt) => tt(paid ? 'say.markedPaid' : 'say.markedUnpaid', state.invoice.customer)));
+  render();
+}
+
+/** Open WhatsApp with a reminder for everything this customer owes. */
+function remindCustomer(name) {
+  const cust = duesSummary(allInvoices(), settings).customers.find((c) => c.name.toLowerCase() === String(name).toLowerCase());
+  if (!cust) return;
+  const text = reminderText(cust, settings, (k, ...a) => t(k, ...a));
+  const phone = cust.mobile ? `91${cust.mobile}` : '';
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
 
 let draftRev = 0; // bumps on every draft change, so a late AI answer never overwrites an edit
@@ -271,6 +320,7 @@ async function newOrder(text, alts) {
   const useAI = aiStatus() === 'on';
   if (localEmpty && !useAI) { notUnderstood(text); return; }
   state.draft = draftFrom(best);
+  state.draft.unpaid = duesIntent(text, lang()) === 'unpaid'; // "… 18% GST, udhaar"
   state.view = 'confirm';
   if (!useAI) { refreshDraft({ speakMode: 'readback' }); return; }
 
@@ -306,6 +356,7 @@ function mergeAI(local, ai) {
     transcript: local.transcript,
   });
   d.lastHeard = local.lastHeard;
+  d.unpaid = local.unpaid;
   d.aiChecked = true;
   return d;
 }
@@ -345,9 +396,17 @@ function handleCommand(text) {
     case 'patch':
       refreshDraft({ speakMode: 'patch', changes: applyPatch(r.patch) });
       return;
-    default:
-      talk(line((tt) => tt('say.notUnderstoodCmd')));
+    default: {
+      // "udhaar rakho" / "paid" while the bill is open: set how it's paid
+      const dues = duesIntent(text, lang());
+      if (dues === 'unpaid' || dues === 'paid') {
+        state.draft.unpaid = dues === 'unpaid';
+        talk(line((tt) => tt(dues === 'unpaid' ? 'say.markedUnpaid' : 'say.markedPaid', state.draft.customer || '')));
+      } else {
+        talk(line((tt) => tt('say.notUnderstoodCmd')));
+      }
       render();
+    }
   }
 }
 
@@ -371,7 +430,7 @@ function confirmDraft() {
   state.awaiting = null;
   state.view = 'done';
   const tot = invoiceTotals(inv, settings);
-  talk(line((tt) => tt('say.done', inr(tot.total))));
+  talk(line((tt) => tt(isUnpaid(inv) ? 'say.doneUnpaid' : 'say.done', inr(tot.total))));
   render();
 }
 
@@ -566,7 +625,7 @@ function billRow(inv) {
   return `<li><button class="bill-row" data-act="open-inv" data-id="${esc(inv.id)}">
       <span class="avatar ${avatarClass(inv.customer)}" aria-hidden="true">${esc(inv.customer.trim()[0] || '?')}</span>
       <span class="bill-main"><b>${esc(inv.customer)}</b><small>${esc(what)}</small>
-        <small class="when">${inv.mock ? `<em class="tag sample">${esc(t('sample'))}</em>` : ''}${when(inv.date)} · ${esc(inv.no)}</small></span>
+        <small class="when">${isUnpaid(inv) ? `<em class="tag due">${esc(t('unpaid'))}</em>` : ''}${inv.mock ? `<em class="tag sample">${esc(t('sample'))}</em>` : ''}${when(inv.date)} · ${esc(inv.no)}</small></span>
       <span class="bill-amt"><b>${rs(tot.total)}</b><small class="tag ${tot.inter ? 'igst' : ''}">${tot.inter ? 'IGST' : 'CGST+SGST'}</small></span>
     </button></li>`;
 }
@@ -577,6 +636,14 @@ function viewHome() {
   const week = summarize(invoices, settings, 'week');
   const needsSetup = !isValidUpi(settings.upiId) || !settings.homeState;
   const rows = invoices.slice(0, 5).map(billRow).join('');
+  const dues = duesSummary(invoices, settings);
+  const duesCard = dues.count ? `<div class="card dues-card">
+      <div class="dues-head"><div><span class="eyebrow">${icon('wallet')} ${esc(t('toCollect'))}</span><div class="mid">${rs(dues.total)}</div>
+        <small>${esc(t('duesLine', dues.count, dues.customers.length))}</small></div>
+        <button class="link" data-act="dues-open">${esc(t('seeAll'))} ${icon('back', 'flip')}</button></div>
+      <ul class="dues-list">${dues.customers.slice(0, 3).map((c) => `<li><span class="who"><b>${esc(c.name)}</b><small>${esc(t('bills', c.bills.length))}</small></span>
+        <b class="amt">${rs(c.total)}</b><button class="btn ghost sm" data-act="remind" data-name="${esc(c.name)}">${icon('chat')} ${esc(t('remind'))}</button></li>`).join('')}</ul>
+    </div>` : '';
   return `<section class="screen">
     ${needsSetup ? `<button class="banner" data-act="settings">${icon('alert')}<span><b>${esc(t('setupTitle'))}</b><small>${esc(t('setupBody'))}</small></span><em>${esc(t('setupBtn'))}</em></button>` : ''}
     ${state.draft ? `<button class="banner draft" data-act="resume">${icon('pencil')}<span><b>${esc(t('draftTitle'))}${state.draft.customer ? `: ${esc(state.draft.customer)}` : ''}</b><small>${esc(t('draftBody'))}</small></span><em>${esc(t('draftBtn'))}</em></button>` : ''}
@@ -584,6 +651,7 @@ function viewHome() {
       <div><span class="eyebrow">${esc(t('todaySales'))}</span><div class="big">${rs(today.revenue)}</div><span class="sub">${esc(t('billsItems', today.bills, num(today.items)))}</span></div>
       <div class="hero-side"><span class="eyebrow">${esc(t('thisWeek'))}</span><div class="mid">${rs(week.revenue)}</div><span class="sub">${esc(t('bills', week.bills))}</span></div>
     </div>
+    ${duesCard}
     <div class="card hint">
       <span class="eyebrow">${icon('mic')} ${esc(t('hintTitle'))}</span>
       <p class="quote">${esc(t('hintExample'))}</p>
@@ -631,7 +699,10 @@ function viewHistory() {
     <label class="search">${icon('search')}
       <input id="hist-q" type="search" value="${esc(h.q)}" placeholder="${esc(t('searchBills'))}" autocomplete="off" enterkeyhint="search"></label>
     <div class="seg" role="tablist">${periods.map(([v, l]) => `<button role="tab" class="${h.period === v ? 'on' : ''}" data-act="hist-period" data-v="${v}" aria-selected="${h.period === v}">${esc(l)}</button>`).join('')}</div>
-    <label class="toggle small"><input type="checkbox" id="hist-samples" ${h.samples ? 'checked' : ''}><span>${esc(t('showSamples'))}</span></label>
+    <div class="toggles">
+      <label class="toggle small"><input type="checkbox" id="hist-unpaid" ${h.unpaid ? 'checked' : ''}><span>${esc(t('unpaidOnly'))}</span></label>
+      <label class="toggle small"><input type="checkbox" id="hist-samples" ${h.samples ? 'checked' : ''}><span>${esc(t('showSamples'))}</span></label>
+    </div>
     <div id="hist-results" aria-live="polite">${historyResults()}</div>
   </section>`;
 }
@@ -762,6 +833,13 @@ function viewConfirm() {
         <span class="label">${esc(t('gstRate'))}${d.gstRate == null ? esc(t('gstAsk')) : ''}</span>
         <div class="chips">${gstChips(d.gstRate)}</div>
       </div>
+      <div class="pay-toggle">
+        <span class="label">${esc(t('payment'))}</span>
+        <div class="chips two">
+          <button class="chip ${d.unpaid ? '' : 'on'}" data-act="pay-now" aria-pressed="${!d.unpaid}">${esc(t('paidNow'))}</button>
+          <button class="chip ${d.unpaid ? 'on due' : ''}" data-act="pay-later" aria-pressed="${!!d.unpaid}">${esc(t('payLater'))}</button>
+        </div>
+      </div>
       ${totalsHtml(tot)}
     </div>
     <div class="btn-row">
@@ -836,6 +914,11 @@ function viewDone() {
       <ul class="inv-lines">${tot.lines.map((l) => `<li><span>${num(l.qty)} × ${esc(l.name)} <small>@ ${rs(l.rate)}</small></span><b>${rs(l.amount)}</b></li>`).join('')}</ul>
       ${totalsHtml(tot)}
     </div>
+    <div class="pay-status ${isUnpaid(inv) ? 'due' : 'paid'}" role="status">
+      <span>${icon(isUnpaid(inv) ? 'alert' : 'check')} ${esc(isUnpaid(inv) ? t('unpaid') : t('paidLabel'))}</span>
+      <button class="link" data-act="${isUnpaid(inv) ? 'mark-paid' : 'mark-unpaid'}">${esc(isUnpaid(inv) ? t('markPaid') : t('markUnpaid'))}</button>
+    </div>
+    ${isUnpaid(inv) ? `<button class="btn ghost wide" data-act="remind" data-name="${esc(inv.customer)}">${icon('chat')} ${esc(t('remind'))}</button>` : ''}
     <button class="btn wa xl" data-act="share-wa">${icon('chat')} ${esc(t('shareWa'))}</button>
     <div class="btn-row">
       <button class="btn ghost" data-act="pdf">${icon('download')} ${esc(t('downloadPdf'))}</button>
@@ -1087,7 +1170,13 @@ const ACTIONS = {
   home: () => { state.view = 'home'; render(); },
   'new-bill': () => { state.view = 'home'; state.tab = 'home'; startListening('order'); },
   'hist-period': (el) => { state.history.period = el.dataset.v; render(); },
-  'hist-clear': () => { state.history = { q: '', period: 'all', samples: true }; render(); },
+  'hist-clear': () => { state.history = { q: '', period: 'all', samples: true, unpaid: false }; render(); },
+  'dues-open': () => { state.tab = 'bills'; state.view = 'home'; state.history = { ...state.history, unpaid: true, period: 'all' }; render(); },
+  remind: (el) => remindCustomer(el.dataset.name),
+  'mark-paid': () => setInvoicePaid(true),
+  'mark-unpaid': () => setInvoicePaid(false),
+  'pay-now': () => { state.draft.unpaid = false; render(); },
+  'pay-later': () => { state.draft.unpaid = true; render(); },
   'hist-csv': () => {
     const list = filterBills(allInvoices(), state.history, settings);
     if (!list.length) { toast(t('noMatch')); return; }
@@ -1176,6 +1265,7 @@ app.addEventListener('input', (e) => {
 app.addEventListener('change', (e) => {
   const el = e.target;
   if (el.id === 'hist-samples') { state.history.samples = el.checked; refreshHistory(); return; }
+  if (el.id === 'hist-unpaid') { state.history.unpaid = el.checked; refreshHistory(); return; }
   if (state.view !== 'edit' || !state.draft) return;
   if (el.dataset.bind === 'customer' || el.dataset.bind === 'name') {
     const before = JSON.stringify([state.draft.customerState, state.draft.mobile, state.draft.items.map((i) => i.rate)]);

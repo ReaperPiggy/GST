@@ -11,6 +11,7 @@ import { pickVoice } from '../src/voice.js';
 import { LOCALES } from '../src/locales.js';
 import { tIn, LANG_CODES } from '../src/i18n.js';
 import { filterBills, groupByDay, sumBills, billsCsv, periodStart } from '../src/history.js';
+import { duesIntent, billsForName, duesSummary, reminderText } from '../src/dues.js';
 
 const results = [];
 function test(name, fn) {
@@ -243,10 +244,40 @@ test('History CSV export', () => {
   const csv = billsCsv([{ ...demo, date: hNow.toISOString() }, odd], settings);
   const rows = csv.slice(1).trimEnd().split('\r\n');
   eq(csv[0], '﻿', 'BOM for Excel');
-  eq(rows[0], 'Bill No,Date,Customer,Customer State,Place of Supply Type,Items,Taxable Value,CGST,SGST,IGST,GST %,Total,Sample');
-  eq(rows[1], 'BB/26-27/0039,2026-11-30,Sharma Traders,Maharashtra,Intra-state,Pipe x 50 pcs @ 360,18000,1620,1620,0,18,21240,no');
+  eq(rows[0], 'Bill No,Date,Customer,Customer State,Place of Supply Type,Items,Taxable Value,CGST,SGST,IGST,GST %,Total,Payment,Sample');
+  eq(rows[1], 'BB/26-27/0039,2026-11-30,Sharma Traders,Maharashtra,Intra-state,Pipe x 50 pcs @ 360,18000,1620,1620,0,18,21240,Paid,no');
   eq(rows[2].includes(',"Rao, ""Big"" Stores",Gujarat,'), true, 'comma + quotes escaped');
   eq(rows[2].includes('Inter-state'), true, 'IGST bill');
+});
+
+// --- udhaar (credit) -------------------------------------------------------------------------
+test('Udhaar: what a dues sentence means', () => {
+  const said = ['Sharma ka paisa baaki', 'kiska paisa baaki hai?', 'who owes me money', 'paisa aa gaya',
+    'शर्मा का पैसा आ गया', 'उधार रखो', 'mark paid', 'Sharma Traders ko 50 pipe 360 each'];
+  eq(said.map((s) => duesIntent(s, 'hi')), ['unpaid', 'ask', 'ask', 'paid', 'paid', 'unpaid', 'paid', null]);
+  eq(['கடன்', 'ಬಾಕಿ', 'ਉਧਾਰ'].map((s, i) => duesIntent(s, ['ta', 'kn', 'pa'][i])), ['unpaid', 'unpaid', 'unpaid'], 'regional words');
+});
+test('Udhaar said inside an order is not an item', () => {
+  const said = 'Sharma Traders ko 50 pipe, 360 rupaye each, 18% GST, udhaar';
+  const o = parseOrder(said, 'hi');
+  eq([o.customer, o.items.map((i) => i.name), o.gstRate], ['Sharma Traders', ['Pipe'], 18]);
+  eq(duesIntent(said, 'hi'), 'unpaid');
+});
+test('Udhaar: who owes what, and marking by customer name', () => {
+  const bills = hBills(); // sample bills 33 (Patel) and 35 (Yadav) start unpaid
+  const s = duesSummary(bills, settings);
+  eq([s.count, s.total, s.customers.map((c) => [c.name, c.total])], [2, 17832, [['Patel Brothers', 16992], ['Yadav General Store', 840]]]);
+  const paid = billsForName(bills, 'Patel ka paisa aa gaya', 'hi', 'paid');
+  eq([paid.name, paid.bills.map((b) => b.id)], ['Patel Brothers', ['mock-33']]);
+  const due = billsForName(bills, 'Mehta ka paisa baaki', 'hi', 'unpaid');
+  eq([due.name, due.bills.map((b) => b.id)], ['Mehta & Sons', ['mock-38']]);
+  eq(billsForName(bills, 'paisa baaki', 'hi', 'unpaid'), null, 'no name said');
+  eq(filterBills(bills, { unpaid: true }, settings, hNow).map((b) => b.id), ['mock-35', 'mock-33'], 'unpaid filter');
+});
+test('Udhaar reminder has the amount, bill no. and a UPI link', () => {
+  const cust = duesSummary(hBills(), settings).customers[0];
+  const msg = reminderText(cust, settings, (k, ...a) => tIn('en', k, ...a));
+  eq(['₹16,992', 'BB/26-27/0033', 'upi://pay?pa=mera.store%40okaxis', 'am=16992.00'].filter((x) => !msg.includes(x)), [], msg);
 });
 
 // --- female voice per language ------------------------------------------------------------

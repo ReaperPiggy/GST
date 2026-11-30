@@ -466,6 +466,29 @@ body.has-bar .assist { top: calc(66px + env(safe-area-inset-top)); bottom: auto;
 .tab { min-width: 0; padding: 0 2px; }
 .tab span { max-width: 100%; text-align: center; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 
+/* ---------- udhaar (credit) ---------- */
+.tag.due { font-style: normal; background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line); margin-right: 6px; padding: 0 6px; }
+.dues-card { display: flex; flex-direction: column; gap: 8px; border-left: 4px solid var(--warn-line); }
+.dues-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.dues-head .mid { color: var(--warn-ink); }
+.dues-head small { color: var(--muted); font-size: 0.8125rem; }
+.dues-list { list-style: none; margin: 0; padding: 0; }
+.dues-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.dues-list .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dues-list .who b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dues-list .who small { color: var(--muted); font-size: 0.75rem; }
+.dues-list .amt { font-variant-numeric: tabular-nums; }
+.btn.sm { min-height: 36px; padding: 0 10px; font-size: 0.8125rem; gap: 6px; }
+.pay-toggle { border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.chips.two { grid-template-columns: 1fr 1fr; }
+.chip.on.due { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.pay-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: var(--r-sm); font-weight: 600; }
+.pay-status span { display: inline-flex; align-items: center; gap: 8px; }
+.pay-status.paid { background: var(--success-tint); color: var(--success); border: 1px solid #c7e7c7; }
+.pay-status.due { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+.pay-status .link { padding: 4px 0; }
+.toggles { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+
 /* ---------- bill history ---------- */
 .ic.flip { transform: rotate(180deg); }
 .section-title .see-all { margin-left: auto; font-size: 0.875rem; background: none; border: 0; padding: 6px 0; color: var(--brand-fg); }
